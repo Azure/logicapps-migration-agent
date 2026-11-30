@@ -81,6 +81,21 @@ The planner generates **one selected scenario**, not several complete alternativ
 The Planning view keeps a concise decision summary and modernization table in the **Summary** section at the bottom of the overview. Expand **Planning details** for timelines, assumptions, alternatives, and rationale. **Regenerate Plan** reuses choices and preserves history; use **Suggest a Change** to request different choices. The view always displays the current plan used by Conversion, without a saved-version comparison table. DOCX reports include the current plan and saved scenario comparison for stakeholder review.
 
 Choices are persisted in `.vscode/migration/planning/{flowId}/planning-preferences.json`; every finalized plan is archived under `history/`. `plan.json` remains the current conversion input. Existing plans remain readable and appear as legacy plans without recorded choices. A full migration reset removes planning data and history.
+
+### Custom skills
+
+Use your team's own [Agent Skills](https://docs.github.com/copilot/how-tos/use-copilot-agents/coding-agent/create-skills) instead of the built-in migration skills. In the **Custom Skills** view of the sidebar, click **Select Custom Skills Folder**. The view is available at any stage, including after discovery. The folder holds one subfolder per skill, each with a `SKILL.md` whose header has a `name` and `description`. The skills are copied into the workspace's `.github/skills`, and each gets a role:
+
+| Role | What happens | Default for |
+| --- | --- | --- |
+| **Override** | Team rules first, the built-in skill of the same name as fallback | Skills named after a built-in skill |
+| **Replace** | Team rules only; the built-in skill's protected sections (rules the migration tools check) are kept | — |
+| **Add** | Extra skill read in the steps you choose (Analyse, Plan, Create, Execute) | Other skills |
+| **Global standard** | Read first in every step; wins over the other skills | — |
+| **Ignore** | Not used | — |
+
+Change a role with the edit icon next to the skill. Roles can also come from a `migration-skills.json` file in the folder (for example `{"skills": {"naming-standards": {"role": "global"}}}`) or from the skill header (`migration-role`, `migration-target`, `migration-stages`, `migration-platforms`). Changes in the folder are applied automatically, after any running flow finishes. Skills with scripts are copied only into trusted workspaces after you approve them. **Remove** restores the built-in skills.
+
 ### Exporting reports
 
 Use **Export Report** in a flow's Analysis or Planning tab to save a Word document.
@@ -119,6 +134,8 @@ Configure via `Settings > Extensions > Logic Apps Migration Agent`:
 | `logicAppsMigrationAgent.azure.subscriptionId` | Azure subscription ID for deployment              | (empty)                              |
 | `logicAppsMigrationAgent.azure.resourceGroup`  | Azure resource group for provisioning and testing | `integration-migration-tool-test-rg` |
 | `logicAppsMigrationAgent.azure.location`       | Azure region for provisioning resources           | `eastus`                             |
+| `logicAppsMigrationAgent.customSkills.folder`  | Folder with your team's skills (see [Custom skills](#custom-skills)) | (empty)           |
+| `logicAppsMigrationAgent.customSkills.roles`   | How each custom skill is used, by skill name      | `{}`                                 |
 
 ## Command Palette
 
