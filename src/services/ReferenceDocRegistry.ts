@@ -590,3 +590,219 @@ export class ReferenceDocRegistry {
         }
     }
 }
+
+// ── Read slicing ──────────────────────────────────────────────────────────
+
+/** Default characters returned by one `read` of a reference doc (roughly 7-8K tokens). */
+export const REFERENCE_DOC_READ_CHARS = 30_000;
+const REFERENCE_DOC_MAX_READ_CHARS = 60_000;
+const OUTLINE_MAX_HEADINGS = 80;
+const EXCERPT_CONTEXT_LINES = 3;
+const HEADING_PATTERN = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
+
+export interface ReferenceDocReadOptions {
+    /** For docs over the limit, return only the sections matching these terms. */
+    query?: string;
+    /** Start of the page to return, taken from a previous `nextOffset`. */
+    offset?: number;
+    maxChars?: number;
+}
+
+export interface ReferenceDocSlice {
+    content: string;
+    totalChars: number;
+    truncated: boolean;
+    nextOffset?: number;
+    matchedSections?: number;
+    /** Headings of a doc that did not fit, to pick a `query` for the next read. */
+    outline?: string[];
+}
+
+interface DocSection {
+    /** Ancestor headings, e.g. "SFTP > Triggers". */
+    path: string;
+    heading?: string;
+    text: string;
+}
+
+/**
+ * Select the part of a reference doc to return to the model. Docs within the limit are
+ * returned whole; larger docs (some exceed 100K tokens) return the sections matching
+ * `query`, or one page from `offset` plus the doc's headings.
+ */
+export function sliceReferenceDoc(
+    content: string,
+    options: ReferenceDocReadOptions = {}
+): ReferenceDocSlice {
+    const limit = clamp(
+        options.maxChars,
+        1_000,
+        REFERENCE_DOC_MAX_READ_CHARS,
+        REFERENCE_DOC_READ_CHARS
+    );
+    const totalChars = content.length;
+    const offset = clamp(options.offset, 0, totalChars, 0);
+    if (offset === 0 && totalChars <= limit) {
+        return { content, totalChars, truncated: false };
+    }
+
+    const terms = offset === 0 ? queryTerms(options.query) : [];
+    if (terms.length > 0) {
+        const matched = selectMatchingSections(content, terms, limit);
+        if (matched) {
+            return { ...matched, totalChars };
+        }
+    }
+
+    let end = Math.min(offset + limit, totalChars);
+    if (end < totalChars) {
+        const lineEnd = content.lastIndexOf('\n', end);
+        if (lineEnd > offset) {
+            end = lineEnd + 1;
+        }
+    }
+    const truncated = end < totalChars;
+    return {
+        content: content.slice(offset, end),
+        totalChars,
+        truncated,
+        ...(truncated ? { nextOffset: end } : {}),
+        ...(terms.length > 0 ? { matchedSections: 0 } : {}),
+        ...(offset === 0 ? { outline: docOutline(content) } : {}),
+    };
+}
+
+function clamp(value: number | undefined, min: number, max: number, fallback: number): number {
+    const number =
+        typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : fallback;
+    return Math.min(Math.max(number, min), max);
+}
+
+function queryTerms(query: string | undefined): string[] {
+    const words = [...new Set(query?.toLowerCase().match(/[a-z0-9]+(?:[-_.][a-z0-9]+)*/g) ?? [])];
+    const terms = words.filter((word) => word.length >= 2);
+    const specific = terms.filter((term) => !STOP_WORDS.has(term));
+    return specific.length > 0 ? specific : terms;
+}
+
+function countMatchedTerms(text: string, terms: string[]): number {
+    const lower = text.toLowerCase();
+    return terms.filter((term) => lower.includes(term)).length;
+}
+
+function splitSections(content: string): DocSection[] {
+    const sections: DocSection[] = [];
+    const ancestors: { level: number; title: string }[] = [];
+    let current: DocSection = { path: '', text: '' };
+    let lines: string[] = [];
+    let inFence = false;
+    const flush = () => {
+        if (lines.some((line) => line.trim())) {
+            sections.push({ ...current, text: lines.join('\n') });
+        }
+        lines = [];
+    };
+    for (const line of content.split('\n')) {
+        if (/^\s*(```|~~~)/.test(line)) {
+            inFence = !inFence;
+        }
+        const heading = inFence ? null : HEADING_PATTERN.exec(line);
+        if (heading) {
+            flush();
+            const level = heading[1].length;
+            while (ancestors.length > 0 && ancestors[ancestors.length - 1].level >= level) {
+                ancestors.pop();
+            }
+            current = {
+                path: ancestors.map((a) => a.title).join(' > '),
+                heading: line.trim(),
+                text: '',
+            };
+            ancestors.push({ level, title: heading[2].trim() });
+        }
+        lines.push(line);
+    }
+    flush();
+    return sections;
+}
+
+function selectMatchingSections(
+    content: string,
+    terms: string[],
+    limit: number
+): Omit<ReferenceDocSlice, 'totalChars'> | undefined {
+    const sections = splitSections(content);
+    const scores = sections.map((section) =>
+        countMatchedTerms(`${section.path}\n${section.text}`, terms)
+    );
+    const best = scores.reduce((max, score) => Math.max(max, score), 0);
+    if (best === 0) {
+        return undefined;
+    }
+
+    const parts: string[] = [];
+    let used = 0;
+    let matchedSections = 0;
+    let truncated = false;
+    sections.forEach((section, index) => {
+        if (scores[index] < best) {
+            return;
+        }
+        matchedSections++;
+        const body =
+            section.text.length <= limit / 2 ? section.text.trim() : excerpt(section.text, terms);
+        const piece = section.path ? `[${section.path}]\n${body}` : body;
+        if (used + piece.length > limit) {
+            truncated = true;
+            if (parts.length === 0) {
+                const cut = piece.lastIndexOf('\n', limit);
+                parts.push(piece.slice(0, cut > 0 ? cut : limit));
+                used = limit;
+            }
+            return;
+        }
+        parts.push(piece);
+        used += piece.length + 2;
+    });
+    return { content: parts.join('\n\n'), truncated, matchedSections };
+}
+
+/** Matching non-blank lines of an oversized section, with nearby lines for context. */
+function excerpt(text: string, terms: string[]): string {
+    const lines = text
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+    const keep = new Set<number>([0]);
+    lines.forEach((line, index) => {
+        if (countMatchedTerms(line, terms) > 0) {
+            const last = Math.min(lines.length - 1, index + EXCERPT_CONTEXT_LINES);
+            for (let i = Math.max(0, index - EXCERPT_CONTEXT_LINES); i <= last; i++) {
+                keep.add(i);
+            }
+        }
+    });
+    const output: string[] = [];
+    let previous = -1;
+    for (const index of [...keep].sort((a, b) => a - b)) {
+        if (previous >= 0 && index > previous + 1) {
+            output.push('…');
+        }
+        output.push(lines[index]);
+        previous = index;
+    }
+    return output.join('\n');
+}
+
+function docOutline(content: string): string[] {
+    const headings = splitSections(content).flatMap((section) =>
+        section.heading ? [section.heading] : []
+    );
+    if (headings.length <= OUTLINE_MAX_HEADINGS) {
+        return headings;
+    }
+    return [
+        ...headings.slice(0, OUTLINE_MAX_HEADINGS),
+        `… ${headings.length - OUTLINE_MAX_HEADINGS} more headings`,
+    ];
+}

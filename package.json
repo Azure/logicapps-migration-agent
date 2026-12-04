@@ -98,7 +98,7 @@
                 "displayName": "Read Artifact Source File",
                 "toolReferenceName": "migration_readSourceFile",
                 "canBeReferencedInPrompt": true,
-                "modelDescription": "Read the raw source file contents (e.g., XML, JSON) of a specific artifact by its ID. Returns the full file content up to a character limit. Use this when you need to examine the actual source code of an artifact, such as an orchestration XLANG/s file, a BizTalk binding file, a schema XSD, or a map XSLT. Prefer migration_getArtifactDetails for metadata unless you need the raw content.",
+                "modelDescription": "Read the raw source file contents (e.g., XML, JSON) of a specific artifact by its ID. Returns a JSON metadata line (artifactId, name, type, sourcePath, fileSize, truncated) followed by the raw file content up to a character limit. Use this when you need to examine the actual source code of an artifact, such as an orchestration XLANG/s file, a BizTalk binding file, a schema XSD, or a map XSLT. Prefer migration_getArtifactDetails for metadata unless you need the raw content.",
                 "userDescription": "Read raw source file of an artifact",
                 "inputSchema": {
                     "type": "object",
@@ -332,7 +332,7 @@
                 "displayName": "Store Discovery Architecture",
                 "toolReferenceName": "migration_discovery_storeArchitecture",
                 "canBeReferencedInPrompt": true,
-                "modelDescription": "Stores the Mermaid architecture diagram for a specific flow group. The mermaid field must be a valid 'flowchart TB' diagram string with subgraphs for INBOUND, MESSAGE SCHEMAS, MESSAGEBOX, ORCHESTRATION, OUTBOUND. ELABORATE EACH NODE with actual config from source files. ZERO HALLUCINATION. CRITICAL RULES: (1) ONE MessageBox subgraph with cylinder shape Publish nodes. (2) SUB1 activates ORCH1 not RCV1. (3) Outbound subscription uses 'Orchestration Port Binding / Routed to [name]'.",
+                "modelDescription": "Stores the Mermaid architecture diagram for a specific flow group. The mermaid field must be a valid 'flowchart TB' diagram string with subgraphs for INBOUND, MESSAGE SCHEMAS, MESSAGEBOX, ORCHESTRATION, OUTBOUND. ELABORATE EACH NODE with actual config from source files. ZERO HALLUCINATION. CRITICAL RULES: (1) ONE MessageBox subgraph with cylinder shape Publish nodes. (2) SUB1 activates ORCH1 not RCV1. (3) Outbound subscription uses 'Orchestration Port Binding / Routed to [name]'. This tool validates the diagram with the bundled Mermaid parser and returns the parser error if it is invalid. Do not call the Mermaid Chart extension tools (mermaid-diagram-validator, mermaid-diagram-preview, get_syntax_docs) for this diagram; the validator and preview can block on a Mermaid sign-in prompt.",
                 "userDescription": "Store architecture Mermaid diagram for a flow",
                 "inputSchema": {
                     "type": "object",
@@ -850,7 +850,7 @@
                 "displayName": "Read Reference Documentation",
                 "toolReferenceName": "migration_readReferenceDoc",
                 "canBeReferencedInPrompt": true,
-                "modelDescription": "Access embedded reference documentation for BizTalk Server and Azure Logic Apps Standard. Three actions: (1) 'list' — returns metadata (id, title, platform, category) for all docs, optionally filtered by platform ('biztalk' or 'logic-apps') and/or category (e.g. '01-overview', '04-development', '10-migration', '02-how-to-guides'). (2) 'read' — returns the full markdown content of a specific doc by its id (e.g. 'biztalk/10-migration/migration-approaches'). (3) 'search' — searches using a pre-built inverted keyword index with TF-based relevance ranking. Returns top 10 results sorted by relevance score, each with a text snippet (~200 chars) showing context around the match. Use the snippet to decide if you need to 'read' the full doc. Multi-word queries match docs containing ALL terms. Covers: BizTalk architecture, adapters, pipelines, orchestrations, EDI/AS2, migration approaches, and Logic Apps Standard workflows, connectors, deployment, testing, AI agents, pricing, and more.",
+                "modelDescription": "Access embedded reference documentation for BizTalk Server and Azure Logic Apps Standard. Three actions: (1) 'list' — returns metadata (id, title, platform, category) for all docs, optionally filtered by platform ('biztalk' or 'logic-apps') and/or category (e.g. '01-overview', '04-development', '10-migration', '02-how-to-guides'). (2) 'read' — returns a JSON metadata line followed by the markdown of a specific doc by its id (e.g. 'biztalk/10-migration/migration-approaches'). Docs over 30000 characters are returned partially: pass query with the specific terms you need (e.g. a connector or function name) to get only the matching sections, or offset=nextOffset to page; the first page includes an outline of headings. (3) 'search' — searches using a pre-built inverted keyword index with TF-based relevance ranking. Returns top 10 results sorted by relevance score, each with a text snippet (~200 chars) showing context around the match. Use the snippet to decide if you need to 'read' the doc. Multi-word queries match docs containing ALL terms. Covers: BizTalk architecture, adapters, pipelines, orchestrations, EDI/AS2, migration approaches, and Logic Apps Standard workflows, connectors, deployment, testing, AI agents, pricing, and more.",
                 "userDescription": "Access BizTalk and Logic Apps reference documentation",
                 "inputSchema": {
                     "type": "object",
@@ -882,7 +882,15 @@
                         },
                         "query": {
                             "type": "string",
-                            "description": "Search keyword (required when action='search')"
+                            "description": "Search keywords (required when action='search'). With action='read', returns only the sections of a large doc that match these terms."
+                        },
+                        "offset": {
+                            "type": "number",
+                            "description": "With action='read': character offset of the page to return, from nextOffset of a partial read."
+                        },
+                        "maxChars": {
+                            "type": "number",
+                            "description": "With action='read': maximum characters to return (default 30000, max 60000)."
                         }
                     },
                     "required": [
@@ -961,7 +969,7 @@
                 "displayName": "Read Reference Workflow",
                 "toolReferenceName": "migration_readReferenceWorkflow",
                 "canBeReferencedInPrompt": true,
-                "modelDescription": "Read the full JSON content of a specific reference workflow.json or connections.json file by its catalog ID. Use this after migration_searchReferenceWorkflows to get the exact JSON structure, serviceProviderConfiguration, operationIds, and connection patterns from a real working Logic Apps Standard workflow. For workflow entries (e.g. 'workflows/sb-trigger' or 'workflows/v4/FileSystem/createFile'), returns the complete workflow.json. For connection entries (e.g. 'connections/FileSystem'), returns the connections.json.",
+                "modelDescription": "Read the full JSON content of a specific reference workflow.json or connections.json file by its catalog ID. Returns a JSON metadata line (id, path) followed by the file content. Use this after migration_searchReferenceWorkflows to get the exact JSON structure, serviceProviderConfiguration, operationIds, and connection patterns from a real working Logic Apps Standard workflow. For workflow entries (e.g. 'workflows/sb-trigger' or 'workflows/v4/FileSystem/createFile'), returns the complete workflow.json. For connection entries (e.g. 'connections/FileSystem'), returns the connections.json.",
                 "userDescription": "Read a specific reference workflow or connection JSON file",
                 "inputSchema": {
                     "type": "object",
@@ -1140,7 +1148,7 @@
                 "displayName": "Store Architecture Diagram",
                 "toolReferenceName": "migration_planning_storeArchitecture",
                 "canBeReferencedInPrompt": true,
-                "modelDescription": "Store the Mermaid architecture diagram for a flow. Writes architecture.mmd to the flow's planning folder. The diagram must be a valid Mermaid flowchart (typically 'flowchart TB') showing the target Logic Apps Standard architecture. Call migration_planning_storeMeta first.",
+                "modelDescription": "Store the Mermaid architecture diagram for a flow. Writes architecture.mmd to the flow's planning folder. The diagram must be a valid Mermaid flowchart (typically 'flowchart TB') showing the target Logic Apps Standard architecture. This tool validates the diagram with the bundled Mermaid parser and returns the parser error if it is invalid. Do not call the Mermaid Chart extension tools (mermaid-diagram-validator, mermaid-diagram-preview, get_syntax_docs) for this diagram; the validator and preview can block on a Mermaid sign-in prompt. Call migration_planning_storeMeta first.",
                 "userDescription": "Store architecture diagram (Mermaid) for a flow",
                 "inputSchema": {
                     "type": "object",
@@ -1165,7 +1173,7 @@
                 "displayName": "Store Workflow Definition",
                 "toolReferenceName": "migration_planning_storeWorkflowDefinition",
                 "canBeReferencedInPrompt": true,
-                "modelDescription": "Store a Logic Apps Standard workflow.json definition for a flow. Supports multiple workflows per flow — call this tool once per workflow with a unique 'name'. Writes workflow-{name}.json to the flow's planning folder. The workflowDefinition must contain a 'definition' key with 'triggers', 'actions', 'contentVersion', and '$schema'. Each action in 'definition.actions' must have a 'type' (e.g. 'Switch', 'If', 'Compose', 'ServiceProvider', 'ApiConnection', 'Xslt', 'Response', 'Foreach', 'Scope') and 'runAfter' (object mapping predecessor action names to status arrays). Switch actions must have 'cases'. If actions must have 'actions' (true) and optionally 'else.actions' (false). Optionally include a 'mermaid' field with a Mermaid architecture diagram for this specific workflow. PREREQUISITE — You MUST call these tools BEFORE calling this tool: (1) migration_readReferenceDoc (action='search') to check built-in ServiceProvider connector availability for each service. (2) migration_searchReferenceWorkflows to find real reference workflow examples for the connectors/patterns you will use. (3) migration_readReferenceWorkflow to read the full JSON of the best-matching reference workflow and copy its exact serviceProviderConfiguration structure, operationId values, and inputs format. Do NOT invent operationId values or serviceProviderConfiguration structures — always copy them from the reference. Prefer 'ServiceProvider' type with 'serviceProviderConfiguration' over 'ApiConnection' (managed connector) whenever a built-in equivalent exists. Built-in connectors run in-process with lower latency and no connection overhead. This enables the Designer View to render the workflow accurately with proper branching.",
+                "modelDescription": "Store a Logic Apps Standard workflow.json definition for a flow. Supports multiple workflows per flow — call this tool once per workflow with a unique 'name'. Writes workflow-{name}.json to the flow's planning folder. The workflowDefinition must contain a 'definition' key with 'triggers', 'actions', 'contentVersion', and '$schema'. Each action in 'definition.actions' must have a 'type' (e.g. 'Switch', 'If', 'Compose', 'ServiceProvider', 'ApiConnection', 'Xslt', 'Response', 'Foreach', 'Scope') and 'runAfter' (object mapping predecessor action names to status arrays). Switch actions must have 'cases'. If actions must have 'actions' (true) and optionally 'else.actions' (false). Optionally include a 'mermaid' field with a Mermaid architecture diagram for this specific workflow; it is validated with the bundled Mermaid parser, so do not call the Mermaid Chart extension tools (mermaid-diagram-validator, mermaid-diagram-preview, get_syntax_docs) for it; the validator and preview can block on a Mermaid sign-in prompt. PREREQUISITE — You MUST call these tools BEFORE calling this tool: (1) migration_readReferenceDoc (action='search') to check built-in ServiceProvider connector availability for each service. (2) migration_searchReferenceWorkflows to find real reference workflow examples for the connectors/patterns you will use. (3) migration_readReferenceWorkflow to read the full JSON of the best-matching reference workflow and copy its exact serviceProviderConfiguration structure, operationId values, and inputs format. Do NOT invent operationId values or serviceProviderConfiguration structures — always copy them from the reference. Prefer 'ServiceProvider' type with 'serviceProviderConfiguration' over 'ApiConnection' (managed connector) whenever a built-in equivalent exists. Built-in connectors run in-process with lower latency and no connection overhead. This enables the Designer View to render the workflow accurately with proper branching.",
                 "userDescription": "Store workflow.json definition for a flow",
                 "inputSchema": {
                     "type": "object",

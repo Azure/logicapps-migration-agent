@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { randomUUID } from 'crypto';
 import { UserPrompts } from '../../constants/UserMessages';
+import { TelemetryService } from '../../services/TelemetryService';
 import { PlanningFileService } from './PlanningFileService';
 import {
     DEPLOYMENT_QUESTION,
@@ -145,6 +146,7 @@ export class PlanningDecisionService {
                         detail: option.description,
                         optionId: option.id,
                     }));
+                    const waitStart = Date.now();
                     const selection = await vscode.window.showQuickPick(
                         choices,
                         {
@@ -153,6 +155,10 @@ export class PlanningDecisionService {
                             ignoreFocusOut: true,
                         },
                         token
+                    );
+                    TelemetryService.getInstance().addTimerWait(
+                        `planning:${flowId}`,
+                        Date.now() - waitStart
                     );
                     if (!selection || token.isCancellationRequested) {
                         throw new vscode.CancellationError();

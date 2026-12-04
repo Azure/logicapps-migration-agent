@@ -32,13 +32,13 @@ const CONVERTER_AGENT_FILENAME = 'migration-converter.agent.md';
  * A version stamp embedded as an HTML comment at the top of the generated file.
  * Bump this when the prompt content changes so existing files get updated.
  */
-const ANALYSER_AGENT_VERSION = '2.5.0';
+const ANALYSER_AGENT_VERSION = '2.6.0';
 const ANALYSER_VERSION_TAG = `<!-- migration-analyser-agent v${ANALYSER_AGENT_VERSION} -->`;
 
-const PLANNER_AGENT_VERSION = '2.10.0';
+const PLANNER_AGENT_VERSION = '2.11.0';
 const PLANNER_VERSION_TAG = `<!-- migration-planner-agent v${PLANNER_AGENT_VERSION} -->`;
 
-const CONVERTER_AGENT_VERSION = '2.21.0';
+const CONVERTER_AGENT_VERSION = '2.22.0';
 const CONVERTER_VERSION_TAG = `<!-- migration-converter-agent v${CONVERTER_AGENT_VERSION} -->`;
 
 // =============================================================================
@@ -109,6 +109,24 @@ export class AgentFileProvisioner {
         // Provision skill files
         await this.provisionSkills(agentDir);
         return true;
+    }
+
+    /**
+     * Provision agent and skill files for the active migration project before an agent phase
+     * starts, so updated prompts reach existing workspaces. Failures are logged, not thrown.
+     */
+    public async provisionForActiveProject(): Promise<void> {
+        const projectPath = StateManager.getInstance().getState().projectPath;
+        if (!projectPath) {
+            return;
+        }
+        try {
+            await this.provision(projectPath);
+        } catch (err) {
+            this.logger.warn(
+                `[AgentFileProvisioner] Failed to provision agent files: ${err instanceof Error ? err.message : String(err)}`
+            );
+        }
     }
 
     /**
@@ -245,7 +263,7 @@ export class AgentFileProvisioner {
     // Skills
     // -------------------------------------------------------------------------
 
-    private static readonly SKILLS_VERSION = '10.27.0';
+    private static readonly SKILLS_VERSION = '10.28.0';
     private static readonly SKILLS_VERSION_TAG = `<!-- skills v${AgentFileProvisioner.SKILLS_VERSION} -->`;
 
     /**

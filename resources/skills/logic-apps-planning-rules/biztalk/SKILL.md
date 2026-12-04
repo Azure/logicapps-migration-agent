@@ -87,7 +87,8 @@ When needed, include the source routing expression, required predefined connecti
 
 ### 3.5 Local-Function Result Contracts
 
-- Before planning any local function or its consumers, read `dotnet-local-functions-logic-apps` section 10. Its signature rules apply during planning, not only code generation.
+- These rules are the planning subset of `dotnet-local-functions-logic-apps` section 10 and apply during planning, not only code generation. Do NOT read that full skill while planning; conversion uses it for project and code details.
+- Supported parameter and result-property types: `string`, `int`, `bool`, `double`, `DateTime` (ISO 8601 string), or a custom class (object). The first parameter carries `[WorkflowActionTrigger]`, every parameter is passed through the InvokeFunction `parameters` object, and function names must be unique in the Functions project.
 - Every local function MUST return `Task<T>` where `T` is a class with public get/set properties. Do NOT plan raw `Task<bool>`, `Task<string>`, or other scalar results.
 - When source code returns a scalar, preserve that value in a named result property and update every consumer to select that property. For example, return `Task<LoggingFlagResult>` with `public bool Enabled { get; set; }` and assign `@body('Read_logging_flag')?['Enabled']` to a Boolean variable, not the entire function body.
 - Record each function name, result class, property names/types, and consumer expressions in the relevant action-mapping notes. Reuse an existing compatible result contract when available; do not rename properties independently in producer and consumer tasks.

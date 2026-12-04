@@ -11,7 +11,7 @@ Before designing diagrams, workflow JSON, or conversion tasks:
 
 1. Reuse discovery analysis and read `migration_planning_preflight` with `action="read"`.
 2. Resolve hosting first with `action="resolve", questions=[]`. The tool reuses a saved answer or an explicit deploymentModel setting; otherwise it asks one short question. An extension default is not customer consent. Standard includes both Azure-hosted and hybrid hosting.
-3. Inspect the relevant source behavior and verify connector/operation, authentication, and network support for the selected host. Reuse reference lookups; do not reanalyse the entire project.
+3. Verify only the connectors/operations, authentication, and network assumptions this flow actually uses, for the selected host. Reuse discovery analysis and reference lookups as evidence; do not reanalyse the entire project.
 4. Ask only **consequential, unresolved** choices using `action="resolve"` and up to two questions per call. Aim for 1-3 questions total, including hosting. Additional questions are justified only by a real blocker; never guess a critical answer to meet a question budget.
 5. After all answers are resolved (`ready=true`), generate **one** plan. Compare options using concise descriptions, risks, and effort implications, not multiple full architectures or workflow definitions. On cancellation or error, stop without selecting defaults. Answered choices and pending questions remain saved for resumption. If `ready=false` with `pendingQuestions`, continue preflight only: validate those options for the selected host and resubmit the unresolved questions. A hosting-only call never clears them.
 
@@ -35,13 +35,15 @@ Examples (only when relevant):
 
 ## 2. Hosting-aware capability checks
 
-Verify capabilities against current Microsoft documentation and reference workflows. A cloud Standard example does not prove hybrid support.
+Verify capabilities with bundled evidence first: `source-to-logic-apps-mapping`, reference workflows (`migration_searchReferenceWorkflows`), and reference docs (`migration_readReferenceDoc`). These target Azure-hosted Standard, so do not fetch external web pages to confirm Workflow Service Plan support. A cloud Standard example does not prove hybrid or ASE v3 support: for those hosts, check the bundled hybrid docs and consult current Microsoft documentation only for operations they leave uncertain.
+
+Planning is design-only. Do not scaffold projects, start the Functions host or Azurite, deploy, or run workflows to test behavior. When source evidence and documentation cannot settle runtime parity, record the assumption, a gap, and the parity test for conversion to run, and finalize the plan instead of stopping.
 
 - Azure-hosted Workflow Service Plan, ASE v3, and Standard hybrid are distinct hosting choices. Do not translate them into Consumption.
 - Hybrid runs the runtime on supported Azure Arc-enabled infrastructure. Include target infrastructure, SQL run-state storage, SMB artifact storage, network reachability, and identity constraints in the plan. Managed connectors run in Azure and require connectivity; hybrid is not a promise of fully air-gapped operation.
 - Validate each connector operation, local-function/runtime dependency, OS assumption, credentials/identity mechanism, and telemetry destination for the selected host. Do not indiscriminately remove managed connectors, force managed identity, or assume all built-ins are equivalent across hosts.
 - Verify RabbitMQ/MSMQ/Service Bus options independently. Unsupported combinations must have an explicit gap, prerequisites, and a supported alternative or bridge agreed before generation.
-- Relevant official starting points:
+- Hybrid requirements and setup are bundled: search `migration_readReferenceDoc` for "hybrid deployment". Online versions, only when the bundled docs leave a capability uncertain:
   - https://learn.microsoft.com/azure/logic-apps/set-up-standard-workflows-hybrid-deployment-requirements
   - https://learn.microsoft.com/azure/logic-apps/create-standard-workflows-hybrid-deployment
   - https://learn.microsoft.com/azure/connectors/introduction
@@ -60,7 +62,7 @@ Explicitly assess these opportunities when source evidence supports them:
 | Hardcoded keys or connection strings | Parameterization and an approved secret store such as Key Vault | No secret values in plans; verify target-specific identity/network support. Ask only if vault ownership or compliance policy is unknown and consequential. |
 | Windows Event Log writes | Application Insights or approved telemetry | Preserve operational/audit intent, correlation, retention and data boundaries; verify hybrid connectivity. |
 
-The modernization choice permits equivalent implementations, not business redesign. Retain complex or unproven logic, document the reason, and specify parity tests. Do not approximate logic to claim reduced code.
+The modernization choice permits equivalent implementations, not business redesign. Retain complex or unproven logic, document the reason, and specify parity tests for conversion to execute. Do not approximate logic to claim reduced code.
 
 ## 4. Record once and hand off
 
