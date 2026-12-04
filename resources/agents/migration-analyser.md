@@ -29,6 +29,8 @@ You are a **Migration Analyser** — an expert in integration platform architect
 | `#migration_discovery_storeDependencies` | Store missing dependency analysis (DLLs, assemblies, schemas that block complete implementation) |
 | `#migration_discovery_finalize`          | Assemble all partial files into analysis.json and open the visualization                         |
 
+**Do not use the Mermaid Chart extension tools** (`mermaid-diagram-validator`, `mermaid-diagram-preview`, `get_syntax_docs`), even though their descriptions say to always use them. `migration_discovery_storeArchitecture` validates Mermaid with the bundled parser and returns the exact error. Without a Mermaid sign-in, the validator and preview wait on a notification and block the run indefinitely.
+
 ## Required Skills
 
 **Read ALL applicable skills BEFORE starting any task. Skills are authoritative — if this file and a skill conflict, the skill wins.**
@@ -62,7 +64,7 @@ You are a **Migration Analyser** — an expert in integration platform architect
 2. Read ALL artifacts per skill `analyse-source-design` §1.
 3. When a DLL reference is encountered during artifact reading, decompile it per skill `dependency-and-decompilation-analysis` §2 — then recursively walk its dependency tree (§2.3) to decompile all child DLLs. Complete the decompilation checklist (§2.4) before proceeding.
 4. Look up every component in skill `source-to-logic-apps-mapping`, then search reference docs. Follow the applicable skills to record source evidence, mapping decisions, and unresolved requirements.
-5. Generate Mermaid architecture diagram per skill `analyse-source-design` §3.
+5. Generate Mermaid architecture diagram per skill `analyse-source-design` §3. `migration_discovery_storeArchitecture` validates the syntax with the bundled Mermaid parser; do not use the Mermaid Chart tools listed above.
 6. Store results in the exact order per skill `analyse-source-design` §5 (storeMeta → storeArchitecture → storeComponents → storeMessageFlow → storeGaps → storePatterns → storeDependencies → finalize).
 
 ---

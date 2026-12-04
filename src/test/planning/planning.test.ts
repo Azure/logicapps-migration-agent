@@ -22,6 +22,7 @@ import { registerMigrationLMTools } from '../../copilot/MigrationLMTools';
 import { PlanningWebviewPanel } from '../../views/planning/PlanningWebviewPanel';
 import { ReportExporterService } from '../../services/ReportExporterService';
 import { LoggingService } from '../../services/LoggingService';
+import { TelemetryService } from '../../services/TelemetryService';
 import { LanguageModelTextPart } from 'vscode';
 import type { ExtensionContext, LanguageModelToolResult } from 'vscode';
 import { Script } from 'vm';
@@ -108,6 +109,7 @@ describe('Decision-first planning', () => {
         mockState.workspacePath = workspace;
         mockState.explicitDeployment = undefined;
         mockState.answers = [];
+        mockState.answerDelayMs = 0;
         mockState.prompts = [];
         mockState.notifications = [];
         mockState.planningGroupIds.clear();
@@ -166,6 +168,19 @@ describe('Decision-first planning', () => {
         mockState.answers = ['workflow-service-plan'];
         await new PlanningDecisionService().resolve('unconfigured', [], cancellationToken);
         assert.strictEqual(mockState.prompts.length, 1);
+    });
+
+    it('reports time spent answering planning choices separately from the planning timer', async () => {
+        const telemetry = TelemetryService.getInstance();
+        telemetry.startTimer('planning:orders');
+        mockState.answers = ['workflow-service-plan', 'service-bus'];
+        mockState.answerDelayMs = 40;
+        await new PlanningDecisionService().resolve('orders', [], cancellationToken);
+        await new PlanningDecisionService().resolve('orders', [brokerQuestion], cancellationToken);
+        const waitMs = telemetry.takeTimerWait('planning:orders');
+        assert.ok(waitMs !== undefined && waitMs >= 70, `unexpected wait ${waitMs}`);
+        assert.strictEqual(telemetry.takeTimerWait('planning:orders'), undefined);
+        assert.ok((telemetry.endTimer('planning:orders') ?? 0) >= waitMs);
     });
 
     it('records explicit choices from the user request without asking them again', async () => {

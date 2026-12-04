@@ -23,6 +23,7 @@ import { PlanningWebviewPanel } from '../views/planning';
 import { ConversionWebviewPanel } from '../views/conversion';
 import { UserPrompts } from '../constants/UserMessages';
 import { ChatPrompts } from '../constants/ChatPrompts';
+import { startAgentChat } from '../copilot/AgentChat';
 import type { GeneratedFlowResult } from '../services/LLMFlowGenerator';
 
 /**
@@ -882,10 +883,8 @@ export class CommandRegistry implements vscode.Disposable {
         SourceFlowVisualizer.isInitialGenerating = true;
 
         try {
-            await vscode.commands.executeCommand('workbench.action.chat.open', {
-                mode: 'agent',
-                query: ChatPrompts.flowGroupDetection(),
-            });
+            await AgentFileProvisioner.getInstance().provisionForActiveProject();
+            await startAgentChat(ChatPrompts.flowGroupDetection());
         } catch (error) {
             SourceFlowVisualizer.isInitialGenerating = false;
             vscode.window.showErrorMessage(
@@ -991,15 +990,14 @@ export class CommandRegistry implements vscode.Disposable {
 
         // Open VS Code agent chat with @migration-planner
         try {
-            await vscode.commands.executeCommand('workbench.action.chat.open', {
-                mode: 'agent',
-                query: ChatPrompts.planForFlow({
+            await startAgentChat(
+                ChatPrompts.planForFlow({
                     flowName,
                     flowId: flowId as string,
                     artifactList,
                     reconsiderChoices: trigger === 'review-choices',
-                }),
-            });
+                })
+            );
             logger.debug('[Planning] Agent chat opened successfully');
         } catch (err) {
             logger.error(

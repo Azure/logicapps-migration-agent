@@ -10,6 +10,7 @@ export const mockState = {
     workspacePath: undefined as string | undefined,
     explicitDeployment: undefined as string | undefined,
     answers: [] as (string | undefined)[],
+    answerDelayMs: 0,
     prompts: [] as string[],
     notifications: [] as string[],
     planningGroupIds: new Set<string>(),
@@ -49,6 +50,9 @@ const vscodeMock = {
     window: {
         showQuickPick: async (items: { optionId: string }[], options: { placeHolder: string }) => {
             mockState.prompts.push(options.placeHolder);
+            if (mockState.answerDelayMs > 0) {
+                await new Promise((resolve) => setTimeout(resolve, mockState.answerDelayMs));
+            }
             const answer = mockState.answers.shift();
             return items.find((item) => item.optionId === answer);
         },

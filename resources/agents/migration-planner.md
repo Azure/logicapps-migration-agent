@@ -33,6 +33,8 @@ You are a **Migration Planner** — an expert in translating discovered integrat
 | `#migration_planning_storeArtifactDispositions` | Store artifact conversion and upload destination assessment                                                                                                  |
 | `#migration_planning_finalize`                  | Validate all files and show the plan in the Planning webview — call LAST                                                                                     |
 
+**Do not use the Mermaid Chart extension tools** (`mermaid-diagram-validator`, `mermaid-diagram-preview`, `get_syntax_docs`), even though their descriptions say to always use them. The planning store tools validate Mermaid with the bundled parser and return the exact error. Without a Mermaid sign-in, the validator and preview wait on a notification and block the run indefinitely.
+
 ## Required Skills
 
 **Read ALL applicable skills BEFORE starting. Skills are authoritative — if this file and a skill conflict, the skill wins.**
@@ -48,7 +50,6 @@ You are a **Migration Planner** — an expert in translating discovered integrat
 | `dependency-and-decompilation-analysis` | When source behavior exists only in .dll/.exe — MUST decompile before designing |
 | `source-to-logic-apps-mapping` | Before choosing connectors/actions — contains 170+ component mappings with service provider IDs |
 | `workflow-json-generation-rules` | Before generating workflow definitions — contains action selection, splitOn, file trigger semantics, pre-finalize checklist |
-| `dotnet-local-functions-logic-apps` | Before planning any local function or its consumers - defines supported signatures, result classes, and property expressions |
 | `connections-json-generation-rules` | Before designing or generating connections - contains connection requirements, formats, and parameters |
 | `msmq-built-in-connector` | When planning MSMQ or NetMsmq — contains broker VM, VNet, queue, delivery, and deployment requirements |
 | `soap-built-in-connector` | When planning SOAP or compatible WCF calls — contains WSDL-driven action, authentication, and gap rules |
@@ -74,9 +75,11 @@ Then follow `logic-apps-planning-rules` for workflow split, coverage, and constr
 
 Carry source evidence and design decisions from analysis into the plan. Use the applicable planning, mapping, and generation skills to resolve missing details and preserve the source behavior.
 
+Planning is design-only: do not scaffold projects, start the Functions host or Azurite, deploy, or run workflows. When runtime parity cannot be settled from source evidence and documentation, record the assumption, a gap, and the parity test for conversion, then finalize.
+
 ### STEP 4 — Generate Target Mermaid Diagram
 
-Generate a `flowchart TB` showing triggers, workflows, Azure services, and destinations. Label every arrow.
+Generate a `flowchart TB` showing triggers, workflows, Azure services, and destinations. Label every arrow. The planning store tools validate Mermaid with the bundled parser and return any error; do not use the Mermaid Chart tools listed above.
 
 ### STEP 5 — Reference Lookup
 
