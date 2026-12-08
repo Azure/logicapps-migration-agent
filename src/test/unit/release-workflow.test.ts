@@ -120,8 +120,9 @@ describe('Release version bump', () => {
         ] as [string, string, string[], string][]) {
             const result = runVersion(type, current, tags);
             assert.equal(result.status, 0, result.stderr);
-            assert.match(result.stdout, new RegExp(`new_version=${expected.replace(/\./g, '\\.')}\n`));
-            assert.match(result.stdout, new RegExp(`tag_name=v${expected.replace(/\./g, '\\.')}\n`));
+            const outputLines = result.stdout.split(/\r?\n/);
+            assert.ok(outputLines.includes(`new_version=${expected}`));
+            assert.ok(outputLines.includes(`tag_name=v${expected}`));
         }
     });
 
