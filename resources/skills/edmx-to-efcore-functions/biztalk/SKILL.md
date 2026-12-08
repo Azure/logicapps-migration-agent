@@ -5,7 +5,7 @@ description: Rules for converting BizTalk Entity Framework EDMX data models and 
 
 # Skill: EDMX + Custom Code → Azure Functions with EF Core
 
-> **Purpose**: Authoritative rules for migrating BizTalk `.edmx` Entity Framework models and their associated custom data-access code into a Logic Apps Standard **.NET 8 local Functions** project that uses **EF Core**. Follow exactly. Read `dotnet-local-functions-logic-apps` first — that skill owns the project layout, csproj, function.json, and invocation mechanics; this skill only adds the EF Core data layer on top of it.
+> **Purpose**: Authoritative rules for migrating BizTalk `.edmx` Entity Framework models and their associated custom data-access code into a Logic Apps Standard **.NET 10 local Functions** project that uses **EF Core**. Follow exactly. Read `dotnet-local-functions-logic-apps` first — that skill owns the project layout, csproj, function.json, and invocation mechanics; this skill only adds the EF Core data layer on top of it.
 
 ---
 
@@ -57,17 +57,17 @@ Functions/
   <Flow>Function.cs                     ← [Function] invoked by workflow.json
 ```
 
-## 5. EF Core NuGet Packages — .NET 8
+## 5. EF Core NuGet Packages — .NET 10
 
 Add to the existing package list (use SQL Server provider unless source DB differs):
 
 | Package                                   | Version | Why                          |
 | ----------------------------------------- | ------- | ---------------------------- |
-| `Microsoft.EntityFrameworkCore`           | 8.0.*   | Core ORM                     |
-| `Microsoft.EntityFrameworkCore.SqlServer` | 8.0.*   | SQL Server provider          |
-| `Microsoft.EntityFrameworkCore.Design`    | 8.0.*   | Migrations/scaffolding (dev) |
+| `Microsoft.EntityFrameworkCore`           | 10.0.*   | Core ORM                     |
+| `Microsoft.EntityFrameworkCore.SqlServer` | 10.0.*   | SQL Server provider          |
+| `Microsoft.EntityFrameworkCore.Design`    | 10.0.*   | Migrations/scaffolding (dev) |
 
-Keep `<TargetFramework>net8</TargetFramework>` and the `TriggerPublishOnBuild` target unchanged.
+Keep `<TargetFramework>net10.0</TargetFramework>` and the `TriggerPublishOnBuild` target unchanged.
 
 ## 6. Entity + DbContext (no stubs — real columns)
 
@@ -120,7 +120,7 @@ Expose each data operation as a `[Function]` per `dotnet-local-functions-logic-a
 
 ## 9. Validation
 
-- `dotnet build` succeeds; DLLs publish to `lib/custom/net8/`.
+- `dotnet build` succeeds; DLLs publish to `lib/custom/net10.0/`.
 - No `System.Data.Entity` / ObjectContext remain (full move to EF Core).
 - Connection string only in settings.
 - Every query/mutation from the original custom code preserved — no stubs (`no-stubs-code-generation`).

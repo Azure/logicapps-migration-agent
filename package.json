@@ -1983,6 +1983,7 @@
         "test": "npm run compile && npm run test:unit && npm run test:integration",
         "test:unit": "node ./out/test/runTest.js unit",
         "test:integration": "node ./out/test/runTest.js integration",
+        "test:custom-code": "node --test scripts/test-custom-code.js",
         "package": "vsce package",
         "publish": "vsce publish",
         "prepare": "husky"
