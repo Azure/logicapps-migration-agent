@@ -142,7 +142,8 @@ resource logicApp 'Microsoft.Web/sites@2023-01-01' = {
         { name: 'WEBSITE_CONTENTAZUREFILECONNECTIONSTRING', value: 'DefaultEndpointsProtocol=https;AccountName=${storageAccount.name};AccountKey=${storageAccount.listKeys().keys[0].value};EndpointSuffix=core.windows.net' }
         { name: 'WEBSITE_CONTENTSHARE', value: logicAppName }
         { name: 'FUNCTIONS_WORKER_RUNTIME', value: 'dotnet' }         // Same as local.settings.json
-        { name: 'FUNCTIONS_INPROC_NET8_ENABLED', value: '1' }        // Required for .NET 8 custom code
+        { name: 'LOGIC_APPS_CUSTOMCODE_DOTNETVERSION', value: 'net10.0' } // .NET 10 custom-code worker; omit for net472-only apps
+        { name: 'FUNCTIONS_INPROC_NET8_ENABLED', value: '1' }        // Keep the .NET 8 host flag for .NET 10 custom code
         { name: 'APP_KIND', value: 'workflowapp' }                    // MUST be 'workflowapp'
         { name: 'AzureWebJobsFeatureFlags', value: 'EnableMultiLanguageWorker' }
         { name: 'WEBSITE_NODE_DEFAULT_VERSION', value: '~18' }
@@ -227,7 +228,7 @@ $dirs = @(
     "site/wwwroot"
     # Add workflow and lib dirs as needed:
     # "site/wwwroot/my-workflow"
-    # "site/wwwroot/lib/custom/net8"
+    # "site/wwwroot/lib/custom/net10.0"
     # "site/wwwroot/lib/custom/MyFunction"
 )
 foreach ($d in $dirs) {

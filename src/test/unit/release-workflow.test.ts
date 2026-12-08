@@ -1,5 +1,6 @@
 import * as assert from 'assert/strict';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { execFileSync, spawnSync } from 'child_process';
 
@@ -12,6 +13,11 @@ const commitStep = workflow.match(
 )?.[1];
 assert.ok(commitStep, 'Version bump step must exist');
 const script = commitStep.replace(/^ {18}/gm, '');
+const versionStep = workflow.match(
+    /- name: 'Calculate Next Version'[\s\S]*?run: \|\r?\n([\s\S]*?)(?=\r?\n\s*- name:)/
+)?.[1];
+assert.ok(versionStep, 'Version calculation step must exist');
+const versionScript = versionStep.replace(/^ {18}/gm, '');
 const bash =
     process.platform === 'win32'
         ? path.resolve(
@@ -19,6 +25,41 @@ const bash =
               '../../../bin/bash.exe'
           )
         : 'bash';
+
+function runVersion(releaseType: string, version: string, tags: string[]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-version-'));
+    const outputFile = path.join(dir, 'output');
+    fs.writeFileSync(outputFile, '');
+    const result = spawnSync(
+        bash,
+        [
+            '-e',
+            '-c',
+            `
+node() { echo "$CURRENT_VERSION"; }
+git() {
+  case " $EXISTING_TAGS " in
+    *" \${4#refs/tags/} "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+${versionScript.replace(/\$\{\{ github\.event\.inputs\.release_type \}\}/g, releaseType)}
+`,
+        ],
+        {
+            encoding: 'utf8',
+            env: {
+                ...process.env,
+                CURRENT_VERSION: version,
+                EXISTING_TAGS: tags.join(' '),
+                GITHUB_OUTPUT: outputFile,
+            },
+        }
+    );
+    const outputs = fs.readFileSync(outputFile, 'utf8');
+    fs.rmSync(dir, { recursive: true, force: true });
+    return { ...result, outputs };
+}
 
 function runCommit(
     options: {
@@ -72,9 +113,30 @@ ${script.replace(/\$\{\{ steps\.version\.outputs\.new_version \}\}/g, '1.17.0')}
 }
 
 describe('Release version bump', () => {
-    it('serializes releases on the same branch without cancelling an active release', () => {
-        assert.match(workflow, /group: version-release-\$\{\{ github\.ref \}\}/);
+    it('serializes releases across branches without cancelling an active release', () => {
+        assert.match(workflow, /group: version-release\s*\n/);
         assert.match(workflow, /cancel-in-progress: false/);
+    });
+
+    it('skips existing tags while preserving the requested release type', () => {
+        for (const [type, current, tags, expected] of [
+            ['minor', '1.18.2', ['v1.19.0', 'v1.20.0'], '1.21.0'],
+            ['major', '1.18.2', ['v2.0.0', 'v3.0.0'], '4.0.0'],
+            ['patch', '1.18.2', ['v1.18.3', 'v1.18.4'], '1.18.5'],
+            ['minor', '1.18.2', [], '1.19.0'],
+        ] as [string, string, string[], string][]) {
+            const result = runVersion(type, current, tags);
+            assert.equal(result.status, 0, result.stderr);
+            const outputLines = result.outputs.split(/\r?\n/);
+            assert.ok(outputLines.includes(`new_version=${expected}`));
+            assert.ok(outputLines.includes(`tag_name=v${expected}`));
+        }
+    });
+
+    it('rejects unsupported release types', () => {
+        const result = runVersion('invalid', '1.18.2', ['v1.18.2']);
+        assert.notEqual(result.status, 0);
+        assert.match(result.stdout, /::error::Unsupported release type: invalid/);
     });
 
     it('tests before committing both version files and pushes without force', () => {

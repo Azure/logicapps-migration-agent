@@ -1,13 +1,15 @@
 ---
 name: dotnet-local-functions-logic-apps
-description: Creates .NET local functions (custom code) for Azure Logic Apps Standard. Covers exact NuGet packages, namespaces, csproj, MSBuild targets, VS Code config, function.json, and workflow InvokeFunction patterns for both .NET 8 and .NET Framework 4.7.2.
+description: Creates .NET local functions (custom code) for Azure Logic Apps Standard. Covers exact NuGet packages, namespaces, csproj, MSBuild targets, VS Code config, function.json, and workflow InvokeFunction patterns for both .NET 10 and .NET Framework 4.7.2.
 ---
 
 # Skill: Creating .NET Local Functions for Azure Logic Apps Standard
 
 > **Purpose**: This document is a definitive reference for AI agents generating .NET local functions (custom code) that run inside Azure Logic Apps Standard workflows. It contains the **exact files, folder structure, NuGet packages, MSBuild targets, VS Code configuration, and workflow invocation patterns** taken from verified working projects. Following this document precisely will produce a working project on the first attempt.
 >
-> **Two approaches are documented**: .NET Framework 4.7.2 (legacy, in-process) and .NET 8 (modern, recommended). Both use the same workspace layout pattern. Pick one based on your needs.
+> **Default target (mandatory)**: Generate modern custom code for **.NET 10** using `<TargetFramework>net10.0</TargetFramework>`, never `net8`, `net8.0`, or `net10`. This skill overrides older .NET 8 examples in bundled reference documents. Keep .NET Framework 4.7.2 only when explicitly required by legacy dependencies. Set `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION=net10.0` in both local and deployed Logic Apps settings; keep `FUNCTIONS_WORKER_RUNTIME=dotnet` and `FUNCTIONS_INPROC_NET8_ENABLED=1`. Do not create a standalone Functions app, `Program.cs`, or change the library output type. For net472-only projects, omit the .NET 10 worker selector.
+
+> **Two approaches are documented**: .NET Framework 4.7.2 (legacy, in-process) and .NET 10 (modern, recommended). Both use the same workspace layout pattern. Pick one based on your needs.
 
 ---
 
@@ -18,7 +20,7 @@ description: Creates .NET local functions (custom code) for Azure Logic Apps Sta
 1. <a href="#1-overview">Overview</a>
 2. <a href="#2-architecture--workspace-layout-both-approaches">Architecture &amp; Workspace Layout (Both Approaches)</a>
 3. <a href="#3-critical-nuget-package-information">Critical NuGet Package Information</a>
-4. <a href="#4-approach-a--net-8-recommended">Approach A — .NET 8 (RECOMMENDED)</a>
+4. <a href="#4-approach-a--net-10-recommended">Approach A — .NET 10 (RECOMMENDED)</a>
 5. <a href="#5-approach-b--net-framework-472-legacy">Approach B — .NET Framework 4.7.2 (Legacy)</a>
 6. <a href="#6-shared-logic-app-project-files-both-approaches">Shared Logic App Project Files (Both Approaches)</a>
 7. <a href="#7-calling-custom-code-from-workflowjson">Calling Custom Code from workflow.json</a>
@@ -53,14 +55,14 @@ Logic Apps Standard supports calling custom .NET code directly from workflows us
 
 ### Which Approach to Choose
 
-| Factor                        | .NET Framework 4.7.2 (`net472`)               | .NET 8 (`net8`)                               |
+| Factor                        | .NET Framework 4.7.2 (`net472`)               | .NET 10 (`net10.0`)                               |
 | ----------------------------- | --------------------------------------------- | --------------------------------------------- |
 | **Status**                    | Legacy — still works                          | **Recommended** — modern path                 |
 | **Worker model**              | In-process (classic)                          | Isolated worker                               |
 | **Function attribute**        | `[FunctionName("...")]`                       | `[Function("...")]`                           |
 | **Using for function attr**   | `Microsoft.Azure.WebJobs`                     | `Microsoft.Azure.Functions.Worker`            |
-| **Build output folder**       | `lib/custom/net472/`                          | `lib/custom/net8/`                            |
-| **function.json Language**    | `"net472"`                                    | `"net8"`                                      |
+| **Build output folder**       | `lib/custom/net472/`                          | `lib/custom/net10.0/`                            |
+| **function.json Language**    | `"net472"`                                    | `"net10.0"`                                      |
 | **VS Code customCodeRuntime** | `"clr"`                                       | `"coreclr"`                                   |
 | **Project layout**            | **Sibling** `Functions/` and LogicApp folders | **Sibling** `Functions/` and LogicApp folders |
 | **Best for**                  | Quick ports of existing .NET Framework code   | Production projects, CI/CD, new development   |
@@ -69,7 +71,7 @@ Logic Apps Standard supports calling custom .NET code directly from workflows us
 
 ## 2. Architecture & Workspace Layout (Both Approaches)
 
-> **CRITICAL**: Both .NET 8 and .NET 4.7.2 use the **same workspace layout pattern** — the Functions project and Logic App project are **sibling folders** with a `.code-workspace` file at the root. The Functions project is **NOT** nested inside the Logic App.
+> **CRITICAL**: Both .NET 10 and .NET 4.7.2 use the **same workspace layout pattern** — the Functions project and Logic App project are **sibling folders** with a `.code-workspace` file at the root. The Functions project is **NOT** nested inside the Logic App.
 
 ### 2.1 Complete Directory Structure
 
@@ -101,7 +103,7 @@ Logic Apps Standard supports calling custom .NET code directly from workflows us
     │   └── custom/                        ← Build outputs auto-copied here
     │       ├── <FunctionName>/            ← Contains function.json (auto-generated)
     │       │   └── function.json
-    │       └── net8/ OR net472/           ← Contains DLLs (auto-copied by build)
+    │       └── net10.0/ OR net472/           ← Contains DLLs (auto-copied by build)
     │           ├── Functions.dll
     │           ├── Functions.pdb
     │           └── (dependency DLLs)
@@ -119,7 +121,7 @@ Logic Apps Standard supports calling custom .NET code directly from workflows us
 1. **Functions/ and LogicApp are siblings** — they sit next to each other under the workspace root
 2. **The workspace file references both folders** — so VS Code opens them as a multi-root workspace
 3. **Build auto-deploys** — MSBuild targets in the `.csproj` copy DLLs and `function.json` to `lib/custom/`
-4. **`lib/custom/` is the bridge** — DLLs go in `lib/custom/net8/` or `lib/custom/net472/`, function metadata goes in `lib/custom/<FunctionName>/function.json`
+4. **`lib/custom/` is the bridge** — DLLs go in `lib/custom/net10.0/` or `lib/custom/net472/`, function metadata goes in `lib/custom/<FunctionName>/function.json`
 5. **workflow-designtime/** is required — it enables the Logic Apps designer to discover custom functions
 
 ---
@@ -153,7 +155,7 @@ dotnet package search "Microsoft.Azure.Workflows" --take 5
 
 ---
 
-## 4. Approach A — .NET 8 (RECOMMENDED)
+## 4. Approach A — .NET 10 (RECOMMENDED)
 
 ### 4.1 Project File (`Functions/Functions.csproj`)
 
@@ -161,21 +163,23 @@ dotnet package search "Microsoft.Azure.Workflows" --take 5
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>false</IsPackable>
-    <TargetFramework>net8</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <AzureFunctionsVersion>v4</AzureFunctionsVersion>
     <OutputType>Library</OutputType>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <LogicAppFolderToPublish>$(MSBuildProjectDirectory)\..\my-logicapp</LogicAppFolderToPublish>
     <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     <SelfContained>false</SelfContained>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
  </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Abstractions" Version="1.3.0" />
-    <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="1.15.1" />
-    <PackageReference Include="Microsoft.Azure.Workflows.Webjobs.Sdk" Version="1.2.0" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="6.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Logging" Version="6.0.0" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker" Version="2.51.0" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="2.0.7" />
+    <PackageReference Include="Microsoft.Azure.Workflows.Webjobs.Sdk" Version="1.4.1" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.0" />
   </ItemGroup>
 
   <Target Name="TriggerPublishOnBuild" AfterTargets="Build">
@@ -184,31 +188,33 @@ dotnet package search "Microsoft.Azure.Workflows" --take 5
 </Project>
 ```
 
-### 4.2 Critical csproj Details — .NET 8
+### 4.2 Critical csproj Details — .NET 10
 
 | Property/Element               | Value                                       | Why It Matters                                                                                                                                                                                           |
 | ------------------------------ | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<TargetFramework>`            | `net8`                                      | Must be `net8` — NOT `net8.0` (Logic Apps convention)                                                                                                                                                    |
+| `<TargetFramework>`            | `net10.0`                                      | Must be `net10.0` — NOT `net10` (Logic Apps convention)                                                                                                                                                    |
 | `<AzureFunctionsVersion>`      | `v4`                                        | Required for Azure Functions v4 runtime                                                                                                                                                                  |
 | `<OutputType>`                 | `Library`                                   | Functions are libraries, not executables                                                                                                                                                                 |
-| `<PlatformTarget>`             | `AnyCPU`                                    | Standard target for .NET 8                                                                                                                                                                               |
+| `<PlatformTarget>`             | `AnyCPU`                                    | Standard target for .NET 10                                                                                                                                                                               |
 | `<LogicAppFolderToPublish>`    | `$(MSBuildProjectDirectory)\..\my-logicapp` | **Absolute path** to the sibling Logic App folder — the Publish target uses this to know where to deploy outputs. Replace `my-logicapp` with your Logic App folder name.                                 |
 | `<SelfContained>`              | `false`                                     | Must NOT be self-contained — Logic Apps runtime provides the host                                                                                                                                        |
-| `TriggerPublishOnBuild` target | Calls `Publish` AfterTargets `Build`        | **This is the auto-deploy mechanism** — on every build, the Publish target automatically copies DLLs to `lib/custom/net8/` and function.json to `lib/custom/<FunctionName>/` inside the Logic App folder |
+| `<CopyLocalLockFileAssemblies>` | `true` | Copies dependency assemblies so the custom-code worker can load them after publication. |
+| `TriggerPublishOnBuild` target | Calls `Publish` AfterTargets `Build`        | **This is the auto-deploy mechanism** — on every build, the Publish target automatically copies DLLs to `lib/custom/net10.0/` and function.json to `lib/custom/<FunctionName>/` inside the Logic App folder |
 
-> **IMPORTANT**: The .NET 8 approach uses a simple `TriggerPublishOnBuild` target that calls `Publish`. The Publish target (from the Worker SDK) handles all file copying automatically. You do NOT need manual copy targets.
+> **IMPORTANT**: The .NET 10 approach uses a simple `TriggerPublishOnBuild` target that calls `Publish`. The Publish target (from the Worker SDK) handles all file copying automatically. You do NOT need manual copy targets.
 
-### 4.3 Required Packages — .NET 8
+### 4.3 Required Packages — .NET 10
 
 | Package                                                    | Version | Why It's Needed                                            |
 | ---------------------------------------------------------- | ------- | ---------------------------------------------------------- |
 | `Microsoft.Azure.Functions.Worker.Extensions.Abstractions` | 1.3.0   | Isolated worker abstractions                               |
-| `Microsoft.Azure.Functions.Worker.Sdk`                     | 1.15.1  | Worker SDK — generates `function.json` and handles Publish |
-| `Microsoft.Azure.Workflows.Webjobs.Sdk`                    | 1.2.0   | Provides `[WorkflowActionTrigger]` attribute               |
-| `Microsoft.Extensions.Logging.Abstractions`                | 6.0.0   | Provides `ILogger<T>`, `ILoggerFactory`                    |
-| `Microsoft.Extensions.Logging`                             | 6.0.0   | Logging infrastructure                                     |
+| `Microsoft.Azure.Functions.Worker`                         | 2.51.0  | Worker runtime APIs required by the .NET 10 project          |
+| `Microsoft.Azure.Functions.Worker.Sdk`                     | 2.0.7  | Worker SDK — generates `function.json` and handles Publish |
+| `Microsoft.Azure.Workflows.Webjobs.Sdk`                    | 1.4.1   | Provides `[WorkflowActionTrigger]` attribute               |
+| `Microsoft.Extensions.Logging.Abstractions`                | 10.0.0   | Provides `ILogger<T>`, `ILoggerFactory`                    |
+| `Microsoft.Extensions.Logging`                             | 10.0.0   | Logging infrastructure                                     |
 
-### 4.4 Function Code — .NET 8
+### 4.4 Function Code — .NET 10
 
 ```csharp
 //------------------------------------------------------------
@@ -265,15 +271,15 @@ namespace <YourNamespace>
 }
 ```
 
-### 4.5 Key Using Statements — .NET 8
+### 4.5 Key Using Statements — .NET 10
 
 ```csharp
 using Microsoft.Azure.Functions.Extensions.Workflows;  // [WorkflowActionTrigger] — same for both approaches
-using Microsoft.Azure.Functions.Worker;                 // [Function("...")] — .NET 8 ONLY
+using Microsoft.Azure.Functions.Worker;                 // [Function("...")] — .NET 10 ONLY
 using Microsoft.Extensions.Logging;                     // ILogger<T>, ILoggerFactory
 ```
 
-### 4.6 Functions/.vscode/ Files — .NET 8
+### 4.6 Functions/.vscode/ Files — .NET 10
 
 **Functions/.vscode/extensions.json**
 
@@ -287,14 +293,14 @@ using Microsoft.Extensions.Logging;                     // ILogger<T>, ILoggerFa
 
 ```json
 {
-    "azureFunctions.deploySubpath": "bin/Release/net8/publish",
+    "azureFunctions.deploySubpath": "bin/Release/net10.0/publish",
     "azureFunctions.projectLanguage": "C#",
     "azureFunctions.projectRuntime": "~4",
     "debug.internalConsoleOptions": "neverOpen",
     "azureFunctions.preDeployTask": "publish (functions)",
     "azureFunctions.templateFilter": "Core",
     "azureFunctions.showTargetFrameworkWarning": false,
-    "azureFunctions.projectSubpath": "bin\\Release\\net8\\publish"
+    "azureFunctions.projectSubpath": "bin\\Release\\net10.0\\publish"
 }
 ```
 
@@ -385,7 +391,7 @@ using Microsoft.Extensions.Logging;                     // ILogger<T>, ILoggerFa
 | `<PlatformTarget>`                                                              | `x64`                | Must be `x64` for net472 (NOT AnyCPU)                                                                            |
 | `<LogicAppFolder>`                                                              | `my-logicapp`        | **Relative folder name** of the sibling Logic App project. Replace with your Logic App folder name.              |
 | `Task` target (AfterTargets `Compile`)                                          | Cleans `lib/custom/` | Ensures fresh outputs on every build                                                                             |
-| `CopyExtensionFiles` target (AfterTargets `ParameterizedFunctionJsonGenerator`) | Copies build outputs | Note: `ParameterizedFunctionJsonGenerator` (NOT `ParameterizedFunctionJsonGeneratorNetCore` — that's for .NET 8) |
+| `CopyExtensionFiles` target (AfterTargets `ParameterizedFunctionJsonGenerator`) | Copies build outputs | Note: `ParameterizedFunctionJsonGenerator` (NOT `ParameterizedFunctionJsonGeneratorNetCore` — that's for .NET 10) |
 | `<Reference Include="Microsoft.CSharp" />`                                      | Assembly reference   | Required for dynamic features                                                                                    |
 
 > **IMPORTANT**: The .NET 4.7.2 approach uses explicit MSBuild targets to clean, copy, and reorganize build outputs. The `CopyExtensionFiles` target runs after `ParameterizedFunctionJsonGenerator` which is provided by the `Microsoft.NET.Sdk.Functions` package to auto-generate `function.json` files.
@@ -527,7 +533,7 @@ using Microsoft.Extensions.Logging;                     // ILogger<T>, ILoggerFa
 
 ## 6. Shared Logic App Project Files (Both Approaches)
 
-The following files are **identical** (or nearly so) for both .NET 8 and .NET 4.7.2. The only difference is noted in `launch.json`.
+The following files are **identical** (or nearly so) for both .NET 10 and .NET 4.7.2. The only difference is noted in `launch.json`.
 
 ### 6.1 Workspace File (`<workspace-name>.code-workspace`)
 
@@ -577,6 +583,7 @@ The following files are **identical** (or nearly so) for both .NET 8 and .NET 4.
     "Values": {
         "AzureWebJobsStorage": "UseDevelopmentStorage=true",
         "FUNCTIONS_INPROC_NET8_ENABLED": "1",
+        "LOGIC_APPS_CUSTOMCODE_DOTNETVERSION": "net10.0",
         "FUNCTIONS_WORKER_RUNTIME": "dotnet",
         "APP_KIND": "workflowapp",
         "AzureWebJobsFeatureFlags": "EnableMultiLanguageWorker",
@@ -588,8 +595,9 @@ The following files are **identical** (or nearly so) for both .NET 8 and .NET 4.
 
 | Setting                         | Value                            | Why                                                                                                   |
 | ------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `FUNCTIONS_WORKER_RUNTIME`      | `"dotnet"`                       | **NEVER** use `"dotnet-isolated"` even for .NET 8 local functions                                     |
-| `FUNCTIONS_INPROC_NET8_ENABLED` | `"1"`                            | Enables the .NET 8 host that loads both net472 and net8 assemblies. **Required for BOTH approaches.** |
+| `FUNCTIONS_WORKER_RUNTIME`      | `"dotnet"`                       | **NEVER** use `"dotnet-isolated"` even for .NET 10 local functions                                     |
+| `FUNCTIONS_INPROC_NET8_ENABLED` | `"1"`                            | Enables the .NET 8 host; custom code runs in the selected .NET 10 worker (or the legacy net472 worker). **Required for BOTH approaches.** |
+| `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION` | `"net10.0"` | Selects the .NET 10 custom-code worker. Required locally and in Azure for modern custom code; omit for net472-only projects. |
 | `APP_KIND`                      | `"workflowapp"`                  | Identifies this as a Logic App Standard project (note: lowercase 'a' in 'app')                        |
 | `AzureWebJobsFeatureFlags`      | `"EnableMultiLanguageWorker"`    | Required to enable custom code execution alongside the workflow engine                                |
 | `AzureWebJobsStorage`           | `"UseDevelopmentStorage=true"`   | Uses Azurite for local development                                                                    |
@@ -598,7 +606,7 @@ The following files are **identical** (or nearly so) for both .NET 8 and .NET 4.
 
 ### 6.4 launch.json (⚠️ DIFFERS BETWEEN APPROACHES)
 
-**For .NET 8:**
+**For .NET 10:**
 
 ```json
 {
@@ -634,7 +642,7 @@ The following files are **identical** (or nearly so) for both .NET 8 and .NET 4.
 }
 ```
 
-> **⚠️ CRITICAL DIFFERENCE**: `customCodeRuntime` must be `"coreclr"` for .NET 8 and `"clr"` for .NET 4.7.2. Getting this wrong will cause the custom code to fail at runtime. Both use `"funcRuntime": "coreclr"`.
+> **⚠️ CRITICAL DIFFERENCE**: `customCodeRuntime` must be `"coreclr"` for .NET 10 and `"clr"` for .NET 4.7.2. Getting this wrong will cause the custom code to fail at runtime. Both use `"funcRuntime": "coreclr"`.
 
 ### 6.5 .vscode/extensions.json
 
@@ -781,7 +789,7 @@ Do **NOT** create `lib/builtinOperationSdks/` by default as part of the local-fu
 
 Only create that folder later if runtime/tooling explicitly requires it. If it ever exists, keep it completely empty.
 
-> **⚠️ CRITICAL — Never put `.gitkeep` or any file inside `lib/builtinOperationSdks/JAR/` or `lib/builtinOperationSdks/net472/` if those folders are ever created.** The Azure Functions runtime detects non-empty folders there and attempts to load Java and .NET Framework workers. If those workers fail (for example, because `JAVA_HOME` is not set), the .NET 8 worker can also fail to initialize — causing `InvokeFunction` calls to error with "function does not exist".
+> **⚠️ CRITICAL — Never put `.gitkeep` or any file inside `lib/builtinOperationSdks/JAR/` or `lib/builtinOperationSdks/net472/` if those folders are ever created.** The Azure Functions runtime detects non-empty folders there and attempts to load Java and .NET Framework workers. If those workers fail (for example, because `JAVA_HOME` is not set), the .NET 10 worker can also fail to initialize — causing `InvokeFunction` calls to error with "function does not exist".
 
 ---
 
@@ -877,7 +885,7 @@ To access a specific property of the result:
 
 The `function.json` file is **auto-generated by the build process** and placed in `lib/custom/<FunctionName>/function.json`. You should NOT create this file manually — the MSBuild targets handle it.
 
-### 8.1 .NET 8 function.json (auto-generated)
+### 8.1 .NET 10 function.json (auto-generated)
 
 ```json
 {
@@ -885,7 +893,7 @@ The `function.json` file is **auto-generated by the build process** and placed i
     "ScriptFile": "<ProjectName>.dll",
     "FunctionDirectory": null,
     "EntryPoint": "<Namespace>.<ClassName>.Run",
-    "Language": "net8",
+    "Language": "net10.0",
     "Properties": {},
     "Bindings": [
         {
@@ -947,11 +955,11 @@ The `function.json` file is **auto-generated by the build process** and placed i
 }
 ```
 
-**Key fields for .NET 8:**
+**Key fields for .NET 10:**
 
 - `"Name"`: Set to the function name (not null)
 - `"ScriptFile"`: Just the DLL filename (e.g., `"Functions.dll"`) — no path prefix
-- `"Language"`: `"net8"`
+- `"Language"`: `"net10.0"`
 - `"InputSchema"` / `"OutputSchema"`: Auto-generated from parameter and return types
 
 ### 8.2 .NET 4.7.2 function.json (auto-generated)
@@ -993,7 +1001,7 @@ For .NET 4.7.2, an `extensions.json` file is also generated in the `lib/custom/n
 
 ## 9. Building and Running Locally
 
-### 9.1 Build — .NET 8
+### 9.1 Build — .NET 10
 
 ```powershell
 cd Functions
@@ -1002,7 +1010,7 @@ dotnet build
 # The TriggerPublishOnBuild target automatically:
 # 1. Builds the project
 # 2. Calls Publish
-# 3. Copies DLLs to ../my-logicapp/lib/custom/net8/
+# 3. Copies DLLs to ../my-logicapp/lib/custom/net10.0/
 # 4. Copies function.json to ../my-logicapp/lib/custom/<FunctionName>/
 ```
 
@@ -1023,10 +1031,10 @@ dotnet build
 
 After building, verify these paths exist:
 
-**For .NET 8:**
+**For .NET 10:**
 
 ```
-my-logicapp/lib/custom/net8/Functions.dll          ← DLL
+my-logicapp/lib/custom/net10.0/Functions.dll          ← DLL
 my-logicapp/lib/custom/<FunctionName>/function.json ← Metadata
 ```
 
@@ -1048,9 +1056,9 @@ my-logicapp/lib/custom/<FunctionName>/function.json  ← Metadata
 
 ### 9.5 Prerequisites
 
-- **VS Code** with the Azure Logic Apps (Standard) extension installed
+- **VS Code** with Azure Logic Apps (Standard) extension 5.1013.4 or later and Workflows extension bundle 1.194.31 or later
 - **Azure Functions Core Tools** v4
-- **.NET SDK** (8.0 for net8, or .NET SDK that can target net472)
+- **.NET SDK** (10.0 for net10.0, or .NET SDK that can target net472)
 - **Azurite** (Azure Storage Emulator) running locally
 - **Node.js** (required by the Logic Apps runtime)
 
@@ -1102,22 +1110,24 @@ Each function gets its own `function.json` in `lib/custom/<FunctionName>/functio
 
 ## 11. Verification Checklists
 
-### .NET 8 Checklist
+### .NET 10 Checklist
 
 - [ ] **Workspace file** exists at root with Logic App folder listed first, Functions folder listed second
 - [ ] **Functions project** is a **sibling folder** to the Logic App project
-- [ ] **csproj `<TargetFramework>`** is `net8` (NOT `net8.0`)
+- [ ] **csproj `<TargetFramework>`** is `net10.0` (NOT `net10`)
 - [ ] **csproj `<PlatformTarget>`** is `AnyCPU`
 - [ ] **csproj `<LogicAppFolderToPublish>`** points to the Logic App folder using `$(MSBuildProjectDirectory)\..` prefix
 - [ ] **csproj has `TriggerPublishOnBuild` target** that calls Publish
-- [ ] **Packages**: `Microsoft.Azure.Functions.Worker.Sdk` 1.15.1, `Microsoft.Azure.Functions.Worker.Extensions.Abstractions` 1.3.0, `Microsoft.Azure.Workflows.Webjobs.Sdk` 1.2.0, `Microsoft.Extensions.Logging` 6.0.0, `Microsoft.Extensions.Logging.Abstractions` 6.0.0
+- [ ] **csproj `<CopyLocalLockFileAssemblies>`** is `true`
+- [ ] **Custom-code runtime selector**: `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION=net10.0` is set in local.settings.json and the Azure app settings; the .NET 8 host flag remains enabled
+- [ ] **Packages**: `Microsoft.Azure.Functions.Worker` 2.51.0, `Microsoft.Azure.Functions.Worker.Sdk` 2.0.7, `Microsoft.Azure.Functions.Worker.Extensions.Abstractions` 1.3.0, `Microsoft.Azure.Workflows.Webjobs.Sdk` 1.4.1, `Microsoft.Extensions.Logging` 10.0.0, `Microsoft.Extensions.Logging.Abstractions` 10.0.0
 - [ ] **Using**: `using Microsoft.Azure.Functions.Worker;` (for `[Function]`), `using Microsoft.Azure.Functions.Extensions.Workflows;` (for `[WorkflowActionTrigger]`)
 - [ ] **Attribute**: `[Function("...")]` NOT `[FunctionName("...")]`
 - [ ] **launch.json**: `"customCodeRuntime": "coreclr"`
 - [ ] **local.settings.json**: Has ALL required settings including `FUNCTIONS_INPROC_NET8_ENABLED`, `AzureWebJobsFeatureFlags`, `APP_KIND`
 - [ ] **workflow-designtime/** folder exists with host.json and local.settings.json
 - [ ] **Build succeeds**: `dotnet build` in Functions/ exits with code 0
-- [ ] **Auto-deploy**: `lib/custom/net8/` has DLLs after build
+- [ ] **Auto-deploy**: `lib/custom/net10.0/` has DLLs after build
 - [ ] **Auto-deploy**: `lib/custom/<FunctionName>/function.json` exists after build
 
 ### .NET Framework 4.7.2 Checklist
@@ -1159,27 +1169,27 @@ Each function gets its own `function.json` in `lib/custom/<FunctionName>/functio
 | `CS0234: 'Workflows' does not exist in 'Microsoft.Azure'`               | Using statement matches package ID, not namespace | Use `using Microsoft.Azure.Functions.Extensions.Workflows;` |
 | `CS0246: 'ILogger<>' could not be found`                                | Missing logging package                           | Add `Microsoft.Extensions.Logging.Abstractions`             |
 | `CS0246: 'FunctionName' could not be found` (net472)                    | Missing WebJobs package                           | Add `Microsoft.Azure.WebJobs.Core`                          |
-| `CS0246: 'Function' could not be found` (net8)                          | Missing Worker SDK package                        | Add `Microsoft.Azure.Functions.Worker.Sdk`                  |
+| `CS0246: 'Function' could not be found` (net10.0)                          | Missing Worker SDK package                        | Add `Microsoft.Azure.Functions.Worker.Sdk`                  |
 | `CS0246: 'WorkflowActionTrigger' could not be found`                    | Missing Workflows SDK                             | Add `Microsoft.Azure.Workflows.WebJobs.Sdk`                 |
 
 ### Runtime Errors
 
 | Error                                    | Cause                             | Fix                                                                                                    |
 | ---------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `0 functions found`                      | function.json missing or no DLLs  | Verify `lib/custom/<FuncName>/function.json` and `lib/custom/net8/` or `lib/custom/net472/` have DLLs  |
+| `0 functions found`                      | function.json missing or no DLLs  | Verify `lib/custom/<FuncName>/function.json` and `lib/custom/net10.0/` or `lib/custom/net472/` have DLLs  |
 | `InvokeFunction — function not found`    | functionName mismatch             | Ensure exact case-sensitive match between workflow.json `functionName` and the C# attribute            |
 | `function doesn't have a valid trigger`  | Missing `[WorkflowActionTrigger]` | Add attribute to the first parameter of the Run method                                                 |
-| `Could not load type from assembly`      | DLLs not in correct folder        | Verify DLLs are in `lib/custom/net472/` or `lib/custom/net8/`                                          |
+| `Could not load type from assembly`      | DLLs not in correct folder        | Verify DLLs are in `lib/custom/net472/` or `lib/custom/net10.0/`                                          |
 | Custom functions not showing in designer | Missing workflow-designtime/      | Create `workflow-designtime/` with `host.json` containing `Runtime.WorkflowOperationDiscoveryHostMode` |
-| `customCodeRuntime` errors on debug      | Wrong runtime in launch.json      | Use `"coreclr"` for net8, `"clr"` for net472                                                           |
+| `customCodeRuntime` errors on debug      | Wrong runtime in launch.json      | Use `"coreclr"` for net10.0, `"clr"` for net472                                                           |
 | Storage connection errors                | Azurite not running               | Start Azurite before debugging                                                                         |
 
 ### Common Mistakes
 
-1. **Wrong `customCodeRuntime` in launch.json** — net8 uses `"coreclr"`, net472 uses `"clr"`
+1. **Wrong `customCodeRuntime` in launch.json** — net10.0 uses `"coreclr"`, net472 uses `"clr"`
 2. **Missing `FUNCTIONS_INPROC_NET8_ENABLED`** in local.settings.json — required for BOTH approaches
 3. **Missing `AzureWebJobsFeatureFlags: EnableMultiLanguageWorker`** — required for custom code discovery
-4. **Using `net8.0` instead of `net8` in TargetFramework** — Logic Apps convention uses `net8`
+4. **Using `net10` instead of `net10.0` in TargetFramework** — Logic Apps convention uses `net10.0`
 5. **Nesting Functions project inside LogicApp** — they must be sibling folders
 6. **Missing workflow-designtime/ folder** — designer won't discover custom functions without it
 7. **Wrong package name**: `Microsoft.Azure.Functions.Extensions.Workflows` doesn't exist on NuGet
@@ -1191,13 +1201,13 @@ Each function gets its own `function.json` in `lib/custom/<FunctionName>/functio
 
 ## 13. Complete Working Examples
 
-### Example A: .NET 8 — Weather Function (Complete Project)
+### Example A: .NET 10 — Weather Function (Complete Project)
 
 **Directory structure:**
 
 ```
-weather-net8-workspace/
-├── weather-net8-workspace.code-workspace
+weather-net10.0-workspace/
+├── weather-net10.0-workspace.code-workspace
 ├── Functions/
 │   ├── Functions.csproj
 │   ├── Functions.cs
@@ -1230,21 +1240,23 @@ weather-net8-workspace/
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>false</IsPackable>
-    <TargetFramework>net8</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <AzureFunctionsVersion>v4</AzureFunctionsVersion>
     <OutputType>Library</OutputType>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <LogicAppFolderToPublish>$(MSBuildProjectDirectory)\..\my-logicapp</LogicAppFolderToPublish>
     <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     <SelfContained>false</SelfContained>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
  </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Abstractions" Version="1.3.0" />
-    <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="1.15.1" />
-    <PackageReference Include="Microsoft.Azure.Workflows.Webjobs.Sdk" Version="1.2.0" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="6.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Logging" Version="6.0.0" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker" Version="2.51.0" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="2.0.7" />
+    <PackageReference Include="Microsoft.Azure.Workflows.Webjobs.Sdk" Version="1.4.1" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.0" />
   </ItemGroup>
 
   <Target Name="TriggerPublishOnBuild" AfterTargets="Build">
@@ -1369,7 +1381,7 @@ namespace test
 
 ### Example B: .NET 4.7.2 — Weather Function (Complete Project)
 
-**Same directory structure as net8** (sibling Functions/ and my-logicapp/ folders).
+**Same directory structure as net10.0** (sibling Functions/ and my-logicapp/ folders).
 
 **Functions/Functions.csproj:**
 
@@ -1515,7 +1527,7 @@ namespace test
 ```
 
 **my-logicapp/my-workflow/workflow.json:**
-(Identical to the .NET 8 example — same workflow.json works for both approaches)
+(Identical to the .NET 10 example — same workflow.json works for both approaches)
 
 ---
 
@@ -1536,7 +1548,7 @@ namespace test
 │    └── my-logicapp/                                                      │
 │        ├── host.json, local.settings.json                                │
 │        ├── .vscode/{extensions,launch,settings,tasks}.json               │
-│        ├── lib/custom/{<FuncName>/function.json, net8|net472/*.dll}      │
+│        ├── lib/custom/{<FuncName>/function.json, net10.0|net472/*.dll}      │
 │        ├── <workflow-name>/workflow.json                                  │
 │        └── workflow-designtime/{host.json, local.settings.json}          │
 │                                                                          │
@@ -1550,16 +1562,17 @@ namespace test
 │    Workflow action:  type: "InvokeFunction"                              │
 │    Body access:      @body('ActionName')?['Property']                    │
 │                                                                          │
-│  .NET 8 (RECOMMENDED):                                                   │
+│  .NET 10 (RECOMMENDED):                                                   │
 │    Function Attr:    [Function("Name")]                                  │
 │    Using:            Microsoft.Azure.Functions.Worker                     │
-│    Packages:         Worker.Sdk 1.15.1                                   │
+│    Packages:         Worker.Sdk 2.0.7                                   │
+│                      Worker 2.51.0                                      │
 │                      Worker.Extensions.Abstractions 1.3.0                │
-│                      Workflows.Webjobs.Sdk 1.2.0                         │
-│                      Logging + Logging.Abstractions 6.0.0                │
-│    Target:           net8 (NOT net8.0!)                                   │
+│                      Workflows.Webjobs.Sdk 1.4.1                         │
+│                      Logging + Logging.Abstractions 10.0.0                │
+│    Target:           net10.0 (NOT net10!)                                   │
 │    Platform:         AnyCPU                                              │
-│    DLLs path:        lib/custom/net8/                                    │
+│    DLLs path:        lib/custom/net10.0/                                    │
 │    Build deploy:     TriggerPublishOnBuild → calls Publish               │
 │    LogicApp prop:    <LogicAppFolderToPublish> (absolute path)           │
 │    customCodeRuntime: "coreclr"                                          │
@@ -1582,7 +1595,7 @@ namespace test
 │    ✗ Package: Microsoft.Azure.Functions.Extensions.Workflows             │
 │    ✗ Using:   Microsoft.Azure.Workflows.WebJobs.Sdk                      │
 │    ✗ Runtime: dotnet-isolated                                            │
-│    ✗ net8.0 (use net8)                                                   │
+│    ✗ net10 (use net10.0)                                                   │
 │    ✗ AnyCPU for net472 (use x64)                                         │
 │    ✗ Nested Functions inside LogicApp folder                             │
 │                                                                          │
@@ -1642,7 +1655,7 @@ dotnet build
 ### Step 7: Verify build outputs
 
 ```
-<workspace-root>/my-logicapp/lib/custom/net8/Functions.dll     (or net472/)
+<workspace-root>/my-logicapp/lib/custom/net10.0/Functions.dll     (or net472/)
 <workspace-root>/my-logicapp/lib/custom/<FuncName>/function.json
 ```
 
@@ -1651,8 +1664,8 @@ dotnet build
 | #   | File                                                  | Approach-Specific?            | Reference Section           |
 | --- | ----------------------------------------------------- | ----------------------------- | --------------------------- |
 | 1   | `<name>.code-workspace`                               | No                            | §6.1                        |
-| 2   | `Functions/Functions.csproj`                          | **YES**                       | §4.1 (net8) / §5.1 (net472) |
-| 3   | `Functions/<Name>.cs`                                 | **YES** (attribute differs)   | §4.4 (net8) / §5.5 (net472) |
+| 2   | `Functions/Functions.csproj`                          | **YES**                       | §4.1 (net10.0) / §5.1 (net472) |
+| 3   | `Functions/<Name>.cs`                                 | **YES** (attribute differs)   | §4.4 (net10.0) / §5.5 (net472) |
 | 4   | `Functions/.vscode/extensions.json`                   | No                            | §4.6 / §5.7                 |
 | 5   | `Functions/.vscode/settings.json`                     | **YES** (deploy path differs) | §4.6 / §5.7                 |
 | 6   | `Functions/.vscode/tasks.json`                        | No                            | §4.6 / §5.7                 |
@@ -1677,7 +1690,7 @@ dotnet build
 | Field                | Value                                                                                                                                                                                     |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Created**          | 2026-03-11                                                                                                                                                                                |
-| **Updated**          | 2026-03-12 — Complete rewrite based on verified working projects                                                                                                                          |
-| **Source**           | Verified working projects: Q:\LAWorkspace\net8-customcode-workspace and Q:\LAWorkspace\net472-customcode-workspace                                                                        |
-| **Verified Against** | Azure Functions Core Tools v4, Extension Bundle Workflows [1.\*, 2.0.0), Microsoft.Azure.Workflows.WebJobs.Sdk 1.2.0 (net8) / 1.1.0 (net472), Microsoft.Azure.Functions.Worker.Sdk 1.15.1 |
+| **Updated**          | 2026-12-08 — Default modern custom code to .NET 10                                                                                                                          |
+| **Source** | [Logic Apps Standard custom code now supports .NET 10](https://techcommunity.microsoft.com/blog/IntegrationsonAzureBlog/logic-apps-standard-custom-code-now-supports-net-10/4570808) |
+| **Configuration** | Azure Functions Core Tools v4, Extension Bundle Workflows [1.\*, 2.0.0), Microsoft.Azure.Workflows.WebJobs.Sdk 1.4.1 (net10.0) / 1.1.0 (net472), Microsoft.Azure.Functions.Worker.Sdk 2.0.7 |
 | **Applicable To**    | Logic Apps Standard (single-tenant), VS Code development, local + cloud deployment                                                                                                        |

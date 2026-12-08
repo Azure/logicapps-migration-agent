@@ -43,7 +43,7 @@ The scaffold produces a **ready-to-run** Logic Apps Standard workspace that:
 - **Custom code / local .NET functions** — created later by the local functions skill
 - **Workflow definitions** — `workflow.json` files are added during the conversion stage
 - **Connections** — `connections.json` is created when connectors are configured
-- **Build outputs** — `lib/custom/net8/` or `lib/custom/net472/` DLLs are produced by building the Functions project
+- **Build outputs** — `lib/custom/net10.0/` or `lib/custom/net472/` DLLs are produced by building the Functions project
 
 ### When to Use This Skill
 
@@ -181,6 +181,7 @@ Every file below must be created exactly as shown. Placeholders `{workspaceName}
     "Values": {
         "AzureWebJobsStorage": "UseDevelopmentStorage=true",
         "FUNCTIONS_INPROC_NET8_ENABLED": "1",
+        "LOGIC_APPS_CUSTOMCODE_DOTNETVERSION": "net10.0",
         "FUNCTIONS_WORKER_RUNTIME": "dotnet",
         "APP_KIND": "workflowapp",
         "AzureWebJobsFeatureFlags": "EnableMultiLanguageWorker",
@@ -193,7 +194,8 @@ Every file below must be created exactly as shown. Placeholders `{workspaceName}
 | Setting                         | Value                            | Why                                                                                                |
 | ------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `AzureWebJobsStorage`           | `"UseDevelopmentStorage=true"`   | Uses Azurite for local development storage                                                         |
-| `FUNCTIONS_INPROC_NET8_ENABLED` | `"1"`                            | Enables .NET 8 host for loading custom code assemblies. Required even before custom code is added. |
+| `FUNCTIONS_INPROC_NET8_ENABLED` | `"1"`                            | Enables the .NET 8 host; the custom-code worker targets .NET 10. Required even before custom code is added. |
+| `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION` | `"net10.0"` | Selects .NET 10 for custom code. Also set this on the deployed Azure app; omit for net472-only projects. |
 | `FUNCTIONS_WORKER_RUNTIME`      | `"dotnet"`                       | **NEVER** use `"dotnet-isolated"` — Logic Apps Standard always uses `"dotnet"`                     |
 | `APP_KIND`                      | `"workflowapp"`                  | Identifies this as a Logic App Standard project (note: lowercase 'a' in 'app')                     |
 | `AzureWebJobsFeatureFlags`      | `"EnableMultiLanguageWorker"`    | Required for custom code execution alongside the workflow engine                                   |
@@ -232,7 +234,7 @@ Every file below must be created exactly as shown. Placeholders `{workspaceName}
 
 - `"type": "logicapp"` — requires the Azure Logic Apps (Standard) VS Code extension
 - `"funcRuntime": "coreclr"` — Logic Apps host runtime
-- `"customCodeRuntime": "coreclr"` — .NET 8 custom code runtime (default for new projects). If the project will use .NET 4.7.2 custom code, change to `"clr"`.
+- `"customCodeRuntime": "coreclr"` — .NET 10 custom code runtime (default for new projects). If the project will use .NET 4.7.2 custom code, change to `"clr"`.
 - `"isCodeless": true` — indicates this is a Logic Apps project (not a raw Azure Functions project)
 
 ### 4.6 .vscode/settings.json
