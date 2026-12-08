@@ -1,5 +1,6 @@
 import * as assert from 'assert/strict';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { execFileSync, spawnSync } from 'child_process';
 
@@ -26,7 +27,10 @@ const bash =
         : 'bash';
 
 function runVersion(releaseType: string, version: string, tags: string[]) {
-    return spawnSync(
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-version-'));
+    const outputFile = path.join(dir, 'output');
+    fs.writeFileSync(outputFile, '');
+    const result = spawnSync(
         bash,
         [
             '-e',
@@ -48,10 +52,13 @@ ${versionScript.replace(/\$\{\{ github\.event\.inputs\.release_type \}\}/g, rele
                 ...process.env,
                 CURRENT_VERSION: version,
                 EXISTING_TAGS: tags.join(' '),
-                GITHUB_OUTPUT: '/dev/stdout',
+                GITHUB_OUTPUT: outputFile,
             },
         }
     );
+    const outputs = fs.readFileSync(outputFile, 'utf8');
+    fs.rmSync(dir, { recursive: true, force: true });
+    return { ...result, outputs };
 }
 
 function runCommit(
@@ -120,7 +127,7 @@ describe('Release version bump', () => {
         ] as [string, string, string[], string][]) {
             const result = runVersion(type, current, tags);
             assert.equal(result.status, 0, result.stderr);
-            const outputLines = result.stdout.split(/\r?\n/);
+            const outputLines = result.outputs.split(/\r?\n/);
             assert.ok(outputLines.includes(`new_version=${expected}`));
             assert.ok(outputLines.includes(`tag_name=v${expected}`));
         }
