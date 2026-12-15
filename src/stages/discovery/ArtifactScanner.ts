@@ -98,6 +98,7 @@ const EXTENSION_TO_CATEGORY: Record<string, ArtifactCategory> = {
     '.esql': 'esql',
     '.msgflow': 'flow',
     '.subflow': 'flow',
+    '.policyxml': 'policy',
     '.process': 'process',
     '.bwp': 'process',
     '.raml': 'api',

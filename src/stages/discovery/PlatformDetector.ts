@@ -55,6 +55,7 @@ export class PlatformDetector implements vscode.Disposable {
         this.detectors.set('biztalk', new BizTalkDetector());
         this.detectors.set('mulesoft', new MuleSoftDetector());
         this.detectors.set('tibco', new TIBCODetector());
+        this.detectors.set('ibmace', new IBMACEDetector());
     }
 
     /**
@@ -172,7 +173,7 @@ export class PlatformDetector implements vscode.Disposable {
         }
 
         // Add all platforms
-        const allPlatforms: SourcePlatformType[] = ['biztalk', 'mulesoft', 'tibco'];
+        const allPlatforms: SourcePlatformType[] = ['biztalk', 'mulesoft', 'tibco', 'ibmace'];
 
         for (const platform of allPlatforms) {
             if (
@@ -228,6 +229,7 @@ export class PlatformDetector implements vscode.Disposable {
             biztalk: 'BizTalk Server',
             mulesoft: 'MuleSoft Anypoint',
             tibco: 'TIBCO BusinessWorks',
+            ibmace: 'IBM App Connect Enterprise / IIB',
             generic: 'Generic/Other',
         };
         return names[platform] || platform;
@@ -241,6 +243,7 @@ export class PlatformDetector implements vscode.Disposable {
             'BizTalk Server': 'biztalk',
             'MuleSoft Anypoint': 'mulesoft',
             'TIBCO BusinessWorks': 'tibco',
+            'IBM App Connect Enterprise / IIB': 'ibmace',
             'Generic/Other': 'generic',
         };
         return mapping[displayName] || 'generic';
@@ -678,6 +681,121 @@ class TIBCODetector extends BasePlatformDetector {
 
         return {
             platform: 'tibco',
+            version,
+            confidence: Math.min(confidence, 100),
+            indicators,
+            alternativePlatforms: [],
+        };
+    }
+}
+
+/**
+ * IBM App Connect Enterprise / Integration Bus platform detector.
+ */
+class IBMACEDetector extends BasePlatformDetector {
+    readonly platform: SourcePlatformType = 'ibmace';
+
+    /** Toolkit workspaces nest flows under broker schema folders. */
+    private static readonly FLOW_SCAN_DEPTH = 6;
+
+    async detect(folderPath: string): Promise<PlatformDetectionResult | null> {
+        const indicators: PlatformIndicator[] = [];
+        let confidence = 0;
+        let version: string | undefined;
+
+        const flowFiles = await this.findFiles(
+            folderPath,
+            ['*.msgflow', '*.subflow'],
+            IBMACEDetector.FLOW_SCAN_DEPTH
+        );
+        if (flowFiles.length > 0) {
+            confidence += 50;
+            indicators.push({
+                platform: 'ibmace',
+                indicatorType: 'file-extension',
+                match: `${flowFiles.length} message flow/subflow file(s)`,
+                confidence: 'high',
+            });
+        }
+
+        const esqlFiles = await this.findFiles(
+            folderPath,
+            ['*.esql'],
+            IBMACEDetector.FLOW_SCAN_DEPTH
+        );
+        if (esqlFiles.length > 0) {
+            confidence += 30;
+            indicators.push({
+                platform: 'ibmace',
+                indicatorType: 'file-extension',
+                match: `${esqlFiles.length} ESQL file(s)`,
+                confidence: 'high',
+            });
+        }
+
+        // Toolkit projects carry a message broker nature in .project
+        const projectFiles = await this.findFiles(folderPath, ['.project'], 3);
+        let aceProjects = 0;
+        for (const projectFile of projectFiles) {
+            const content = await this.readFileContent(projectFile);
+            if (content && /com\.ibm\.etools\.(msgbroker|mft)\./i.test(content)) {
+                aceProjects++;
+            }
+        }
+        if (aceProjects > 0) {
+            confidence += 40;
+            indicators.push({
+                platform: 'ibmace',
+                indicatorType: 'config-file',
+                match: `${aceProjects} IBM ACE Toolkit project(s)`,
+                confidence: 'high',
+            });
+        }
+
+        const descriptors = await this.findFiles(
+            folderPath,
+            ['application.descriptor', 'library.descriptor', 'policy.descriptor'],
+            3
+        );
+        if (descriptors.length > 0) {
+            confidence += 20;
+            indicators.push({
+                platform: 'ibmace',
+                indicatorType: 'config-file',
+                match: `${descriptors.length} application/library/policy descriptor(s)`,
+                confidence: 'medium',
+            });
+        }
+
+        const policyFiles = await this.findFiles(folderPath, ['*.policyxml'], 3);
+        if (policyFiles.length > 0) {
+            confidence += 15;
+            version = 'ACE 11/12';
+            indicators.push({
+                platform: 'ibmace',
+                indicatorType: 'config-file',
+                match: `${policyFiles.length} policy file(s)`,
+                confidence: 'medium',
+            });
+        }
+
+        const barFiles = await this.findFiles(folderPath, ['*.bar'], 3);
+        if (barFiles.length > 0) {
+            confidence += 10;
+            indicators.push({
+                platform: 'ibmace',
+                indicatorType: 'file-extension',
+                match: `${barFiles.length} BAR file(s)`,
+                confidence: 'low',
+            });
+        }
+
+        if (indicators.length === 0) {
+            return null;
+        }
+
+        return {
+            platform: 'ibmace',
             version,
             confidence: Math.min(confidence, 100),
             indicators,

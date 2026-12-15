@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policies>
+  <policy policyType="MQEndpoint" policyName="OrdersQM" policyTemplate="MQEndpoint">
+    <connection>CLIENT</connection>
+    <destinationQueueManagerName>QM1</destinationQueueManagerName>
+    <queueManagerHostname>mq.acme.example</queueManagerHostname>
+    <listenerPortNumber>1414</listenerPortNumber>
+    <channelName>ACE.SVRCONN</channelName>
+  </policy>
+  <policy policyType="JDBCProviders" policyName="OrdersDB" policyTemplate="SQLServer">
+    <databaseName>ORDERS</databaseName>
+    <serverName>sql.acme.example</serverName>
+    <portNumber>1433</portNumber>
+    <securityIdentity>ordersDbIdentity</securityIdentity>
+    <password>FixturePolicyLiteral</password>
+  </policy>
+  <policy policyType="AcmeCustom" policyName="Legacy">
+    <endpoint>legacy.acme.example</endpoint>
+  </policy>
+</policies>
