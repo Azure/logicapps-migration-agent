@@ -295,6 +295,86 @@ describe('IBM ACE parser edge cases', () => {
     });
     afterEach(() => fs.rmSync(tempDir, { recursive: true, force: true }));
 
+    it('inventories XPath expressions and casts without treating them as custom code', async () => {
+        const mapPath = path.join(tempDir, 'ConvertReading.map');
+        fs.writeFileSync(
+            mapPath,
+            `<mappingRoot xmlns="http://www.ibm.com/2008/ccl/Mapping">
+                <generation engine="xquery"/>
+                <mappingDeclaration name="ConvertReading">
+                    <input path="/Reading.xsd" var="input"/>
+                    <output path="/Result.xsd"/>
+                    <expression>
+                        <input path="$input/amount"/>
+                        <output path="adjusted"/>
+                        <code lang="xpath">$input/amount + 1</code>
+                        <cast ref="var" qualifier="amount" path="AdjustedAmount"/>
+                    </expression>
+                    <function ref="fn:upper-case">
+                        <param name="arg" value="$input/unit"/>
+                        <output path="normalizedUnit"/>
+                    </function>
+                </mappingDeclaration>
+            </mappingRoot>`
+        );
+
+        const result = await new IbmAceMapParser().parse(mapPath);
+        assert.ok(result.success && result.ir);
+        const map = result.ir.extensions?.['ibmace'];
+        assert.ok(map);
+        assert.deepEqual(map['inputs'], ['/Reading.xsd']);
+        assert.deepEqual(map['outputs'], ['/Result.xsd']);
+        assert.deepEqual(map['transformCounts'], { expression: 1, cast: 1, function: 1 });
+        assert.deepEqual(map['customCode'], []);
+        assert.deepEqual(result.ir.gaps, []);
+    });
+
+    it('distinguishes qualified TCP/IP policy references from literal endpoints', async () => {
+        const flowPath = path.join(tempDir, 'SocketReader.msgflow');
+        fs.writeFileSync(
+            flowPath,
+            `<ecore:EPackage xmlns:xmi="http://www.omg.org/XMI"
+                xmlns:ecore="http://www.eclipse.org/emf/2002/Ecore"
+                xmlns:eflow="http://www.ibm.com/wbi/2005/eflow"
+                xmlns:ComIbmTCPIPClientInput.msgnode="ComIbmTCPIPClientInput.msgnode"
+                xmlns:ComIbmTCPIPServerOutput.msgnode="ComIbmTCPIPServerOutput.msgnode"
+                nsURI="SocketReader.msgflow">
+                <eClassifiers xmi:type="eflow:FCMComposite">
+                    <composition>
+                        <nodes xmi:type="ComIbmTCPIPClientInput.msgnode:FCMComposite_1"
+                            xmi:id="input" connectionDetails="{RelayPolicies}:Reader"/>
+                        <nodes xmi:type="ComIbmTCPIPServerOutput.msgnode:FCMComposite_1"
+                            xmi:id="output" connectionDetails="relay.example:9999"/>
+                        <connections sourceNode="input" sourceTerminalName="OutTerminal.out"
+                            targetNode="output" targetTerminalName="InTerminal.in"/>
+                    </composition>
+                </eClassifiers>
+            </ecore:EPackage>`
+        );
+
+        const result = await new IbmAceMessageFlowParser().parse(flowPath);
+        assert.ok(result.success && result.ir);
+        const flow = result.ir.extensions?.['ibmace'];
+        assert.ok(flow);
+        assert.deepEqual(flow['externalDependencies'], [
+            {
+                kind: 'policy',
+                name: '{RelayPolicies}:Reader',
+                nodeId: 'input',
+                nodeType: 'TCPIPClientInput',
+                details: { property: 'connectionDetails' },
+            },
+            {
+                kind: 'tcpip',
+                name: 'relay.example:9999',
+                nodeId: 'output',
+                nodeType: 'TCPIPServerOutput',
+                details: { property: 'connectionDetails' },
+            },
+        ]);
+        assert.ok(result.ir.gaps.some((gap) => gap.sourceFeature?.feature === 'TCPIPClientInput'));
+    });
+
     it('rejects JavaScript source maps that share the .map extension', async () => {
         const sourceMap = path.join(tempDir, 'bundle.js.map');
         fs.writeFileSync(

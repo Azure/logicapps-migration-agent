@@ -11,24 +11,27 @@ description: Rules for discovering, analysing, and classifying missing dependenc
 
 ## 1. Dependency Discovery
 
-Call `migration_listArtifacts` with each of these categories to build the inventory: `flow` (`.msgflow`, `.subflow`), `esql`, `policy`, `schema` (`.xsd`, `.wsdl`), `custom-code` (`.java`, `.jar`), and `config` (`.xml`, `.properties`, descriptors).
+Call `migration_listArtifacts` to build the inventory. Include `flow` (`.msgflow`, `.subflow`), `esql`, `map`, `policy`, `schema` (`.xsd`, `.wsdl`), `custom-code` (`.java`, `.jar`), `config` and `other` (descriptors, `.mqsc` and archives).
+
+Use the native Toolkit projects as the source, not a paired `*-springboot` example or the `testdata` directory. Scan shared projects alongside their consumers. If a folder includes both source and replacement implementations, narrow the discovery scope to the IBM projects so replacement Java classes and configuration are not mistaken for source dependencies.
 
 Then examine, for every flow in the group:
 
-| Source                                                                             | What to resolve                                                                                                         |
-| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `application.descriptor` / `library.descriptor`                                    | `<libraryName>` / shared-library references — each referenced library MUST be present as a project in the source folder |
-| `.project` `<projects>`                                                            | Referenced Toolkit projects (libraries, Java projects, policy projects)                                                 |
-| `SubflowInstance` nodes                                                            | The `.subflow` file (or legacy `.msgflow` used as a subflow) named by the node's XMI type                               |
-| `computeExpression` / `filterExpression`                                           | `esql://routine/<schema>#<Module>.Main` → the ESQL module in that broker schema                                         |
-| ESQL `PATH` and `CALL` statements                                                  | Functions/procedures resolved via `BROKER SCHEMA` + `PATH` — possibly in another library                                |
-| ESQL `LANGUAGE JAVA EXTERNAL NAME "pkg.Class.method"`                              | The Java class (source or JAR)                                                                                          |
-| `JavaCompute` node `javaClass` property                                            | The Java class and every JAR it imports                                                                                 |
-| `Mapping` node `mappingExpression`                                                 | The `.map` file and any submaps, plus custom ESQL/Java/XPath functions it calls                                         |
-| Parser/domain properties (`messageSetProperty`, `messageTypeProperty`, DFDL `xsd`) | Message model schemas (XSD / DFDL / legacy MRM message sets)                                                            |
-| Policy references (`{PolicyProject}:Policy`)                                       | The `.policyxml` file in the named policy project                                                                       |
-| Unknown node XMI classes                                                           | User-defined node plug-in (`.jar` + `.msgnode` / Java plug-in project)                                                  |
-| SOAP nodes `wsdlFileName`                                                          | The WSDL and its imported XSDs                                                                                          |
+| Source                                                                             | What to resolve                                                                                                          |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `application.descriptor` / `library.descriptor`                                    | `<libraryName>` / shared-library references — each referenced library MUST be present as a project in the source folder  |
+| `.project` `<projects>`                                                            | Referenced Toolkit projects (libraries, Java projects, policy projects)                                                  |
+| `SubflowInstance` nodes                                                            | The `.subflow` file (or legacy `.msgflow` used as a subflow) named by the node's XMI type                                |
+| `computeExpression` / `filterExpression`                                           | `esql://routine/<schema>#<Module>.Main` → the ESQL module in that broker schema                                          |
+| ESQL `PATH` and `CALL` statements                                                  | Functions/procedures resolved via `BROKER SCHEMA` + `PATH` — possibly in another library                                 |
+| ESQL `LANGUAGE JAVA EXTERNAL NAME "pkg.Class.method"`                              | The Java class (source or JAR)                                                                                           |
+| `JavaCompute` node `javaClass` property                                            | The Java class and every JAR it imports                                                                                  |
+| `Mapping` node `mappingExpression`                                                 | The `.map` file and any submaps, plus custom ESQL/Java/XPath functions it calls                                          |
+| Parser/domain properties (`messageSetProperty`, `messageTypeProperty`, DFDL `xsd`) | Message model schemas (XSD / DFDL / legacy MRM message sets)                                                             |
+| Policy references (`{PolicyProject}:Policy`)                                       | The `.policyxml` file in the named project, including TCP/IP policies referenced by `connectionDetails`                  |
+| Unknown node XMI classes                                                           | User-defined node plug-in (`.jar` + `.msgnode` / Java plug-in project)                                                   |
+| SOAP nodes `wsdlFileName` and `service.descriptor`                                 | WSDL/XSD imports, and each operation's port type, binding and generated flow or subflow                                  |
+| MQ setup (`.mqsc`)                                                                 | Read queue and queue-manager definitions as dependency evidence; do not execute the source setup script during discovery |
 
 ### 1.1 Mandatory Coverage Guardrails [**NO FALSE NEGATIVES**]
 
@@ -37,6 +40,7 @@ Then examine, for every flow in the group:
 3. Treat any subflow, ESQL routine, library, schema, policy or Java class referenced by a flow in the group as a dependency candidate until explicitly resolved.
 4. If a referenced item cannot be located in scanned source artifacts, mark it missing (fail-closed).
 5. Every parser-reported `unresolved subflow`, `unresolved ESQL module` or `UNINVENTORIED_NODE` gap is a dependency candidate — resolve it or record it as missing.
+6. `.msgflow`, `.subflow`, `.esql`, IBM graphical `.map`, `.policyxml`, and Toolkit `.project` files have ACE-specific parsers. Check raw descriptors, WSDL imports and their schemas when the ACE IR does not summarize them; presence in the inventory is not dependency closure. `.bar` and `.zip` files are inventoried, not unpacked by the discovery parser. If an archive is the only copy, request exported Toolkit source or scan a separately extracted source project; compiled BAR content alone does not replace missing editable source.
 
 Anti-pattern to avoid:
 

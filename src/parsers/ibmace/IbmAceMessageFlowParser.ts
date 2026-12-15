@@ -696,6 +696,17 @@ export class IbmAceMessageFlowParser extends AbstractParser implements IArtifact
                 if (!value || value === MASKED_VALUE) {
                     continue;
                 }
+                // A qualified policy must be resolved before treating its value as an endpoint.
+                if (/^\{[^}]+\}:[\w.-]+$/.test(value)) {
+                    push({
+                        kind: 'policy',
+                        name: value,
+                        nodeId: node.id,
+                        nodeType: node.nodeType,
+                        details: { property: propName },
+                    });
+                    continue;
+                }
                 const simpleName = propName.includes('.')
                     ? propName.slice(propName.lastIndexOf('.') + 1)
                     : propName;
@@ -720,16 +731,6 @@ export class IbmAceMessageFlowParser extends AbstractParser implements IArtifact
                         });
                         break;
                     }
-                }
-                // Policy references look like "{PolicyProject}:PolicyName"
-                if (/^\{[^}]+\}:[\w.-]+$/.test(value)) {
-                    push({
-                        kind: 'policy',
-                        name: value,
-                        nodeId: node.id,
-                        nodeType: node.nodeType,
-                        details: { property: propName },
-                    });
                 }
             }
             if (node.group === 'adapter') {

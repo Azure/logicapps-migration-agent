@@ -108,8 +108,8 @@ For all **other** (non-custom-code) nodes:
 
 ### 3.6 Correlation and Stateful Patterns
 
-- Aggregation (`AggregateControl` / `AggregateRequest` / `AggregateReply`), `Collector`, `Resequence`, `Sequence`, `TimeoutControl`/`TimeoutNotification` → **stateful** workflow. Fan-out/fan-in → parallel branches or `For_each` + join; cross-run correlation → Service Bus sessions or Durable state. Record each as a gap with the correlation key.
-- Async request/response node pairs → HTTP async pattern (202 + location polling) or HTTP Webhook action.
+- Aggregation (`AggregateControl` / `AggregateRequest` / `AggregateReply`), `Collector`, `Resequence`, `Sequence`, `TimeoutControl`/`TimeoutNotification` → **stateful** workflow. Use parallel branches or `For_each` + join only when all replies arrive within the same workflow run. For separately triggered replies, keep the consumer flows and correlate through durable state, or through Service Bus sessions when Service Bus is part of the target design. Record the correlation key, expected reply set, timeout, and late/duplicate reply behavior as migration requirements.
+- An ACE async request/response pair can be internally asynchronous even when the external service returns an ordinary HTTP/SOAP response. Check the actual service contract before choosing the target action. Use 202 + location polling only for endpoints that implement it, and HTTP Webhook only for endpoints that provide callbacks. Preserve the source reply correlation key and how its result reaches fan-in.
 
 ### 3.7 Local-Function Result Contracts
 

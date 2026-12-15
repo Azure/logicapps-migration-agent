@@ -254,7 +254,7 @@ Always record these with `migration_planning_storeGaps` / `migration_discovery_s
 | ChangeDataCapture                                          | No equivalent                                 | SQL CDC + SQL trigger / Event Hubs                         |
 | DecisionService / ODMRules                                 | Rules engine                                  | Logic Apps Rules Engine / Azure Function                   |
 | CORBARequest                                               | CORBA                                         | Custom bridge                                              |
-| HTTPAsyncRequest / Response, SOAPAsync*, RESTAsync*        | Async node pairs                              | HTTP async pattern / HTTP Webhook                          |
+| HTTPAsyncRequest / Response, SOAPAsync*, RESTAsync*        | Async node pairs                              | Match the HTTP pattern to the contract; keep correlation   |
 | Aggregation / Collector / Resequence across runs           | Cross-run correlation                         | Stateful workflow + Service Bus sessions                   |
 | ESQL `SHARED` variables, `PASSTHRU`, `EVAL`                | Runtime caches / dynamic SQL / dynamic code   | Redis / Table Storage; parameterised SQL in local function |
 | Unknown / user-defined nodes (`*.msgnode`, custom plugins) | No catalog entry                              | Decompile and port to .NET local function                  |
@@ -407,7 +407,7 @@ ESQL modules MUST be ported to **.NET local functions** (see skill `dotnet-local
 | TryCatch                                | Scope + Scope (runAfter Failed)       | (built-in)                                       |
 | Throw                                   | Terminate                             | (built-in)                                       |
 | Trace                                   | Tracked properties / Compose          | (built-in)                                       |
-| AggregateControl/Request/Reply          | Parallel branches + Compose           | (built-in)                                       |
+| AggregateControl/Request/Reply          | Same-run join or durable correlation  | (design decision)                                |
 | SubflowInstance / CallableFlowInvoke    | Workflow (InvokeWorkflow)             | (built-in)                                       |
 | TimeoutNotification                     | Recurrence trigger                    | (built-in)                                       |
 | Validate                                | XML Validation / Parse JSON           | (built-in)                                       |

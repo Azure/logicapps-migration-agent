@@ -48,6 +48,8 @@ const TRANSFORM_ELEMENTS = new Set([
     'if',
     'else',
     'condition',
+    'expression',
+    'cast',
     'append',
     'group',
     'join',
