@@ -112,7 +112,7 @@ export class IbmAceEsqlParser extends AbstractParser implements IArtifactParser 
                     feature: 'LANGUAGE EXTERNAL',
                     artifacts: [artifactName],
                     resolution:
-                        'Port the called code to a .NET local function or Azure Function, or call the stored procedure via the SQL connector.',
+                        'Port the called code to a .NET local function, or call the stored procedure via the SQL connector.',
                 })
             );
         }

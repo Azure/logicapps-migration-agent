@@ -588,9 +588,10 @@ export class IbmAceMessageFlowParser extends AbstractParser implements IArtifact
         } else {
             type = 'custom';
             category = 'integration';
-            logicAppsAction = 'Azure Function / custom code (user-defined node)';
+            logicAppsAction = 'Call a local function (.NET port of the user-defined node)';
             gapReason = `Unrecognised node type "${node.nodeType}" — likely a user-defined or vendor node.`;
-            alternative = 'Inspect the node implementation and re-implement in custom code.';
+            alternative =
+                'Inspect the node implementation and re-implement it as a .NET local function.';
         }
 
         return {
@@ -777,7 +778,7 @@ export class IbmAceMessageFlowParser extends AbstractParser implements IArtifact
                         feature: 'UNINVENTORIED_NODE',
                         artifacts: [artifactName],
                         resolution:
-                            'Locate the user-defined node implementation and re-implement its behaviour as custom code.',
+                            'Locate the user-defined node implementation and re-implement its behaviour as a .NET local function.',
                         details: { nodeType, xmiType: first.xmiType },
                     })
                 );
@@ -815,7 +816,7 @@ export class IbmAceMessageFlowParser extends AbstractParser implements IArtifact
                     feature: 'ESQL',
                     artifacts: [artifactName],
                     resolution:
-                        'Convert ESQL to workflow actions, Liquid/Data Mapper maps, or .NET local functions for complex logic.',
+                        'Port each ESQL module to a .NET local function; only straight-copy Compute or single-test Filter ESQL may use workflow expressions.',
                     strategy: 'alternative',
                 })
             );

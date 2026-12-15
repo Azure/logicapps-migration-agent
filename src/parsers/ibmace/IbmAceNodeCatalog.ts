@@ -507,30 +507,30 @@ add('transformation', {
     Compute: {
         purpose: 'ESQL transformation and routing',
         action: {
-            type: 'transform',
+            type: 'custom',
             category: 'data',
-            logicAppsAction: 'Data Mapper / Liquid / Inline code (ESQL rewrite)',
+            logicAppsAction: 'Call a local function (.NET port of the ESQL module)',
         },
     },
     JavaCompute: {
         purpose: 'Java transformation and routing',
         action: {
-            type: 'azure-function',
+            type: 'custom',
             category: 'integration',
-            logicAppsAction: 'Azure Function / custom code',
+            logicAppsAction: 'Call a local function (.NET port of the Java class)',
         },
         blocker: {
             category: 'custom-code',
             severity: 'medium',
             reason: 'JavaCompute logic must be re-implemented; Logic Apps cannot run Java in-process.',
             recommendation:
-                'Port to an Azure Function (Java) or rewrite as workflow actions / .NET local functions.',
+                'Port the Java logic to C# as a Logic Apps Standard .NET local function.',
         },
     },
     '.NETCompute': {
         purpose: '.NET transformation',
         action: {
-            type: 'azure-function',
+            type: 'custom',
             category: 'integration',
             logicAppsAction: 'Call a local function (.NET custom code)',
         },
@@ -572,14 +572,14 @@ add('transformation', {
         action: {
             type: 'custom',
             category: 'integration',
-            logicAppsAction: 'Rules engine (Azure Logic Apps Rules Engine) / Azure Function',
+            logicAppsAction: 'Rules engine (Azure Logic Apps Rules Engine) / .NET local function',
         },
         blocker: {
             category: 'rules',
             severity: 'high',
             reason: 'Business rules require a rule engine decision.',
             recommendation:
-                'Use the Azure Logic Apps Rules Engine or move rules to an Azure Function.',
+                'Use the Azure Logic Apps Rules Engine or port the rules to a .NET local function.',
         },
     },
     ODMRules: {
@@ -1154,7 +1154,8 @@ add('eventing', {
             category: 'unsupported-feature',
             severity: 'medium',
             reason: 'Offset-based reads are not supported by the Logic Apps Event Hubs connector.',
-            recommendation: 'Use an Azure Function with the Event Hubs/Kafka SDK for offset reads.',
+            recommendation:
+                'Use a .NET local function with the Event Hubs/Kafka SDK for offset reads.',
         },
     },
     MQTTSubscribe: {

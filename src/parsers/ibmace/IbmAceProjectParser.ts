@@ -196,7 +196,7 @@ export class IbmAceProjectParser extends AbstractParser implements IProjectParse
                     description: `${artifactCounts['.java']} Java file(s) (JavaCompute nodes, user-defined nodes or helper classes) must be ported.`,
                     feature: 'java',
                     artifacts: [PROJECT_FILE],
-                    resolution: 'Port the Java logic to .NET local functions or Azure Functions.',
+                    resolution: 'Port the Java logic to .NET local functions.',
                 })
             );
         }

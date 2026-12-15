@@ -177,7 +177,7 @@ export class IbmAceMapParser extends AbstractParser implements IArtifactParser {
                     feature: 'map-custom-code',
                     artifacts: [artifactName],
                     resolution:
-                        'Use Liquid/Data Mapper functions or a .NET local function for the custom logic.',
+                        'Port the custom logic to a .NET local function called from the map or workflow.',
                     strategy: 'alternative',
                 })
             );
