@@ -33,7 +33,7 @@ const MAPPING_SKILL_LINE =
     '- `source-to-logic-apps-mapping` — component equivalents, service provider IDs, operation names. Look up components with migration_lookupMapping; read the full skill only when a lookup finds nothing relevant\n';
 
 const FAST_PATH =
-    'FAST PATH: this flow is small and has no custom code. Do not decompile assemblies, look up components with migration_lookupMapping instead of reading the full `source-to-logic-apps-mapping` skill, and run at most one reference-doc search per adapter or connector.\n';
+    'FAST PATH: this flow is small and has no custom code files detected in its artifact list. Inspect project and assembly references before skipping decompilation; required assemblies whose source is missing must still be decompiled, including dependencies outside the group. Look up components with migration_lookupMapping instead of reading the full `source-to-logic-apps-mapping` skill, and run at most one reference-doc search per adapter or connector.\n';
 
 /** Whether conversion may create Azure test resources (`provision`) or must stay local (`offline`). */
 export type ProvisioningMode = 'provision' | 'offline';
