@@ -205,6 +205,20 @@ describe('Custom skills: scanning a folder', () => {
         assert.equal(scan.teamFile?.skills['naming-standards'].role, 'global');
     });
 
+    it('treats extensionless scripts as scripts', () => {
+        const folder = path.join(root, 'team-skills');
+        writeFile(path.join(folder, 'tools', 'SKILL.md'), skillMd('tools', 'Tooling.'));
+        writeFile(path.join(folder, 'tools', 'scripts', 'validate'), 'echo ok');
+        writeFile(path.join(folder, 'tools', 'run'), '#!/usr/bin/env python3\nprint(1)');
+        writeFile(path.join(folder, 'tools', 'notes.txt'), 'plain notes');
+
+        const tools = scanCustomSkillsFolder(folder).skills.find(
+            (skill) => skill.folderName === 'tools'
+        );
+        assert.ok(tools);
+        assert.deepEqual(tools.scripts.sort(), ['run', 'scripts/validate']);
+    });
+
     it('accepts a single skill folder and repository skill roots, never the destination', () => {
         const single = path.join(root, 'one');
         writeFile(path.join(single, 'SKILL.md'), skillMd('one-skill', 'Single skill.'));

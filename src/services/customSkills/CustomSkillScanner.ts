@@ -344,6 +344,58 @@ function listFiles(dir: string): FileListing {
     return listing;
 }
 
+/** Folder names whose files are always treated as scripts, whatever their extension. */
+const SCRIPT_FOLDERS: ReadonlySet<string> = new Set(['scripts', 'bin']);
+
+function hasShebang(full: string): boolean {
+    let fd: number | undefined;
+    try {
+        fd = fs.openSync(full, 'r');
+        const buffer = Buffer.alloc(2);
+        const read = fs.readSync(fd, buffer, 0, 2, 0);
+        return read === 2 && buffer.toString('latin1') === '#!';
+    } catch {
+        return false;
+    } finally {
+        if (fd !== undefined) {
+            try {
+                fs.closeSync(fd);
+            } catch {
+                // Ignore close failures
+            }
+        }
+    }
+}
+
+/**
+ * A file counts as a script when its extension is runnable, it sits in a scripts
+ * folder, it starts with a shebang, or it has an executable bit set.
+ */
+function isScriptFile(dir: string, file: string): boolean {
+    if (SCRIPT_EXTENSIONS.has(path.extname(file).toLowerCase())) {
+        return true;
+    }
+    if (
+        file
+            .split('/')
+            .slice(0, -1)
+            .some((part) => SCRIPT_FOLDERS.has(part.toLowerCase()))
+    ) {
+        return true;
+    }
+    const full = path.join(dir, ...file.split('/'));
+    if (process.platform !== 'win32') {
+        try {
+            if ((fs.statSync(full).mode & 0o111) !== 0) {
+                return true;
+            }
+        } catch {
+            // Fall through to the shebang check
+        }
+    }
+    return hasShebang(full);
+}
+
 function scanSkill(dir: string, skillFile: string): ScannedSkill {
     const folderName = path.basename(dir);
     let content = '';
@@ -375,9 +427,7 @@ function scanSkill(dir: string, skillFile: string): ScannedSkill {
         content,
         body: parsed.body,
         extraFiles,
-        scripts: extraFiles.filter((file) =>
-            SCRIPT_EXTENSIONS.has(path.extname(file).toLowerCase())
-        ),
+        scripts: extraFiles.filter((file) => isScriptFile(dir, file)),
         skillFileBytes: Buffer.byteLength(content, 'utf-8'),
         totalBytes: listing.totalBytes,
         problems,
