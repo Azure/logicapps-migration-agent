@@ -38,6 +38,8 @@ export const testHost = {
     flowGroups: undefined as FlowGroupsResult | undefined,
     analyzedFlowIds: new Set<string>(),
     logs: [] as { level: string; message: string }[],
+    executedCommands: [] as { command: string; args: unknown[] }[],
+    unavailableCommands: new Set<string>(),
 };
 
 mock('vscode', {
@@ -45,6 +47,15 @@ mock('vscode', {
     workspace: {
         get workspaceFolders() {
             return testHost.workspaceFolders;
+        },
+    },
+    commands: {
+        executeCommand: async (command: string, ...args: unknown[]) => {
+            testHost.executedCommands.push({ command, args });
+            if (testHost.unavailableCommands.has(command)) {
+                throw new Error(`command '${command}' not found`);
+            }
+            return undefined;
         },
     },
 });

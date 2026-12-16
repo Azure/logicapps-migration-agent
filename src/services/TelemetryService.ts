@@ -33,6 +33,9 @@ export class TelemetryService implements vscode.Disposable {
     // Cross-turn step timers (key -> start epoch ms), used by startTimer/endTimer.
     private readonly timers = new Map<string, number>();
 
+    // Time spent waiting for the user while a step timer runs (key -> ms).
+    private readonly timerWaits = new Map<string, number>();
+
     // Correlation id for the current migration session. Set by StateManager
     // (generated once per migration, regenerated on reset) and stamped onto
     // every telemetry event so all events for one folder's migration correlate
@@ -126,6 +129,26 @@ export class TelemetryService implements vscode.Disposable {
      */
     public startTimer(key: string): void {
         this.timers.set(key, Date.now());
+        this.timerWaits.delete(key);
+    }
+
+    /**
+     * Record time spent waiting for user input while the timer runs, so step durations can
+     * be reported with the waiting time separated out. Ignored when the timer is not running.
+     */
+    public addTimerWait(key: string, waitMs: number): void {
+        if (this.timers.has(key)) {
+            this.timerWaits.set(key, (this.timerWaits.get(key) ?? 0) + waitMs);
+        }
+    }
+
+    /**
+     * Return and clear the user-wait time recorded for a timer, or undefined if none.
+     */
+    public takeTimerWait(key: string): number | undefined {
+        const waitMs = this.timerWaits.get(key);
+        this.timerWaits.delete(key);
+        return waitMs;
     }
 
     /**

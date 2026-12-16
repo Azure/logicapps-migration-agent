@@ -26,7 +26,7 @@ import { TelemetryService } from '../services/TelemetryService';
 import { ContextBuilder, ContextScope } from './ContextBuilder';
 import { SourceFlowVisualizer } from '../views/discovery/SourceFlowVisualizer';
 import { GeneratedFlowResult, LLMFlowGenerator, FlowGroup } from '../services/LLMFlowGenerator';
-import { ReferenceDocRegistry } from '../services/ReferenceDocRegistry';
+import { ReferenceDocRegistry, sliceReferenceDoc } from '../services/ReferenceDocRegistry';
 import { ReferenceWorkflowRegistry } from '../services/ReferenceWorkflowRegistry';
 import { PlanningCacheService, FlowPlanningResult } from '../stages/planning/PlanningCacheService';
 import { PlanningService } from '../stages/planning/PlanningService';
@@ -77,6 +77,8 @@ interface ReadReferenceDocInput {
     platform?: string;
     category?: string;
     query?: string;
+    offset?: number;
+    maxChars?: number;
 }
 
 interface SearchReferenceWorkflowsInput {
@@ -769,6 +771,19 @@ function validateDependencyShape(dep: unknown, index: number): string[] {
 const FLOWCHART_MERMAID_TYPES = ['flowchart', 'flowchart-v2'];
 
 /**
+ * Compact JSON metadata on the first line, then the raw content. Embedding source text in a
+ * JSON string escapes every quote and newline, which costs 20-27% more tokens.
+ */
+function contentResult(
+    metadata: Record<string, unknown>,
+    content: string
+): vscode.LanguageModelToolResult {
+    return new vscode.LanguageModelToolResult([
+        new vscode.LanguageModelTextPart(`${JSON.stringify(metadata)}\n${content}`),
+    ]);
+}
+
+/**
  * migration_listArtifacts — List all discovered artifacts.
  */
 class ListArtifactsTool implements vscode.LanguageModelTool<ListArtifactsInput> {
@@ -809,7 +824,7 @@ class ListArtifactsTool implements vscode.LanguageModelTool<ListArtifactsInput> 
 
         logger.debug(`[LMTool] migration_listArtifacts: returned ${listing.length} artifacts`);
         return new vscode.LanguageModelToolResult([
-            new vscode.LanguageModelTextPart(JSON.stringify(result, null, 2)),
+            new vscode.LanguageModelTextPart(JSON.stringify(result)),
         ]);
     }
 }
@@ -854,7 +869,7 @@ class GetArtifactDetailsTool implements vscode.LanguageModelTool<GetArtifactDeta
         }
 
         return new vscode.LanguageModelToolResult([
-            new vscode.LanguageModelTextPart(JSON.stringify(details, null, 2)),
+            new vscode.LanguageModelTextPart(JSON.stringify(details)),
         ]);
     }
 }
@@ -913,15 +928,12 @@ class ReadSourceFileTool implements vscode.LanguageModelTool<ReadSourceFileInput
                 sourcePath: artifact.sourcePath,
                 fileSize: artifact.fileSize,
                 truncated,
-                content,
             };
 
             logger.debug(
                 `[LMTool] migration_readSourceFile: read ${content.length} chars for '${artifact.name}'`
             );
-            return new vscode.LanguageModelToolResult([
-                new vscode.LanguageModelTextPart(JSON.stringify(result)),
-            ]);
+            return contentResult(result, content);
         } catch (err) {
             logger.error(
                 '[LMTool] migration_readSourceFile failed',
@@ -1030,7 +1042,7 @@ class SearchArtifactsTool implements vscode.LanguageModelTool<SearchArtifactsInp
 
         return new vscode.LanguageModelToolResult([
             new vscode.LanguageModelTextPart(
-                JSON.stringify({ query, matchCount: results.length, results }, null, 2)
+                JSON.stringify({ query, matchCount: results.length, results })
             ),
         ]);
     }
@@ -1077,7 +1089,7 @@ class GetMigrationContextTool implements vscode.LanguageModelTool<GetMigrationCo
 
         logger.debug(`[LMTool] migration_getMigrationContext: scope=${scope}`);
         return new vscode.LanguageModelToolResult([
-            new vscode.LanguageModelTextPart(JSON.stringify(result, null, 2)),
+            new vscode.LanguageModelTextPart(JSON.stringify(result)),
         ]);
     }
 }
@@ -2331,7 +2343,7 @@ class ReadReferenceDocTool implements vscode.LanguageModelTool<ReadReferenceDocI
         _token: vscode.CancellationToken
     ): Promise<vscode.LanguageModelToolResult> {
         const logger = LoggingService.getInstance();
-        const { action, docId, platform, category, query } = options.input;
+        const { action, docId, platform, category, query, offset, maxChars } = options.input;
 
         try {
             const registry = ReferenceDocRegistry.getInstance();
@@ -2383,21 +2395,34 @@ class ReadReferenceDocTool implements vscode.LanguageModelTool<ReadReferenceDocI
                             ),
                         ]);
                     }
+                    const slice = sliceReferenceDoc(doc.content, { query, offset, maxChars });
                     logger.debug(
-                        `[LMTool] migration_readReferenceDoc: read "${docId}" (${doc.lineCount} lines)`
+                        `[LMTool] migration_readReferenceDoc: read "${docId}" (${doc.lineCount} lines, returned ${slice.content.length} of ${slice.totalChars} chars)`
                     );
-                    return new vscode.LanguageModelToolResult([
-                        new vscode.LanguageModelTextPart(
-                            JSON.stringify({
-                                id: doc.id,
-                                title: doc.title,
-                                platform: doc.platform,
-                                category: doc.category,
-                                lineCount: doc.lineCount,
-                                content: doc.content,
-                            })
-                        ),
-                    ]);
+                    return contentResult(
+                        {
+                            id: doc.id,
+                            title: doc.title,
+                            platform: doc.platform,
+                            category: doc.category,
+                            lineCount: doc.lineCount,
+                            totalChars: slice.totalChars,
+                            truncated: slice.truncated,
+                            ...(slice.nextOffset !== undefined
+                                ? { nextOffset: slice.nextOffset }
+                                : {}),
+                            ...(slice.matchedSections !== undefined
+                                ? { matchedSections: slice.matchedSections }
+                                : {}),
+                            ...(slice.outline ? { outline: slice.outline } : {}),
+                            ...(slice.truncated
+                                ? {
+                                      hint: 'Partial doc. Read again with query="<specific terms>" for only the matching sections, or offset=nextOffset for the next page.',
+                                  }
+                                : {}),
+                        },
+                        slice.content
+                    );
                 }
 
                 case 'search': {
@@ -2560,11 +2585,7 @@ class SearchReferenceWorkflowsTool implements vscode.LanguageModelTool<SearchRef
 
             return new vscode.LanguageModelToolResult([
                 new vscode.LanguageModelTextPart(
-                    JSON.stringify(
-                        { query, totalResults: results.length, results: output },
-                        null,
-                        2
-                    )
+                    JSON.stringify({ query, totalResults: results.length, results: output })
                 ),
             ]);
         } catch (err) {
@@ -2638,15 +2659,7 @@ class ReadReferenceWorkflowTool implements vscode.LanguageModelTool<ReadReferenc
             logger.debug(
                 `[LMTool] migration_readReferenceWorkflow: read "${result.path}" (${result.content.length} chars)`
             );
-            return new vscode.LanguageModelToolResult([
-                new vscode.LanguageModelTextPart(
-                    JSON.stringify({
-                        id: result.id,
-                        path: result.path,
-                        content: result.content,
-                    })
-                ),
-            ]);
+            return contentResult({ id: result.id, path: result.path }, result.content);
         } catch (err) {
             logger.error(
                 '[LMTool] migration_readReferenceWorkflow failed',
@@ -2797,7 +2810,7 @@ class GetDiscoveryAnalysisTool implements vscode.LanguageModelTool<GetDiscoveryA
         );
 
         return new vscode.LanguageModelToolResult([
-            new vscode.LanguageModelTextPart(JSON.stringify(result, null, 2)),
+            new vscode.LanguageModelTextPart(JSON.stringify(result)),
         ]);
     }
 
@@ -4075,6 +4088,7 @@ class PlanningFinalizeTool implements vscode.LanguageModelTool<PlanningFinalizeI
                 actionMappingCount: actionMappings.length,
                 gapCount: gaps.length,
                 patternCount: patterns.length,
+                userWaitMs: TelemetryService.getInstance().takeTimerWait(`planning:${flowId}`),
                 durationMs: TelemetryService.getInstance().endTimer(`planning:${flowId}`),
             });
 
@@ -4105,6 +4119,7 @@ class PlanningFinalizeTool implements vscode.LanguageModelTool<PlanningFinalizeI
                 flowId,
                 flowName: flowName ?? flowId,
                 errorMessage: error instanceof Error ? error.message : String(error),
+                userWaitMs: TelemetryService.getInstance().takeTimerWait(`planning:${flowId}`),
                 durationMs: TelemetryService.getInstance().endTimer(`planning:${flowId}`),
             });
             return new vscode.LanguageModelToolResult([

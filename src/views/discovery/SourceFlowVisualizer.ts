@@ -23,6 +23,8 @@ import { GeneratedFlowResult, FlowGroupsResult } from '../../services/LLMFlowGen
 import { UserPrompts } from '../../constants/UserMessages';
 import { ChatPrompts } from '../../constants/ChatPrompts';
 import { ConfigurationService } from '../../services/ConfigurationService';
+import { startAgentChat } from '../../copilot/AgentChat';
+import { AgentFileProvisioner } from '../../services/AgentFileProvisioner';
 
 // =============================================================================
 // Source Flow Visualizer
@@ -1305,10 +1307,10 @@ export class SourceFlowVisualizer implements vscode.Disposable {
                     });
 
                     try {
-                        await vscode.commands.executeCommand('workbench.action.chat.open', {
-                            mode: 'agent',
-                            query: SourceFlowVisualizer.buildFlowAnalysisPrompt(name, flowId),
-                        });
+                        await AgentFileProvisioner.getInstance().provisionForActiveProject();
+                        await startAgentChat(
+                            SourceFlowVisualizer.buildFlowAnalysisPrompt(name, flowId)
+                        );
                         this.logger.debug(`[FlowViz] Agent chat opened for flow: ${flowId}`);
                     } catch (err) {
                         SourceFlowVisualizer.generatingGroupIds.delete(flowId);
@@ -1831,10 +1833,8 @@ export class SourceFlowVisualizer implements vscode.Disposable {
         SourceFlowVisualizer.generatingGroupIds.add(groupId);
 
         try {
-            await vscode.commands.executeCommand('workbench.action.chat.open', {
-                mode: 'agent',
-                query: SourceFlowVisualizer.buildFlowAnalysisPrompt(groupName, groupId),
-            });
+            await AgentFileProvisioner.getInstance().provisionForActiveProject();
+            await startAgentChat(SourceFlowVisualizer.buildFlowAnalysisPrompt(groupName, groupId));
         } catch {
             SourceFlowVisualizer.generatingGroupIds.delete(groupId);
             vscode.window.showErrorMessage(UserPrompts.failedToOpenAgentChatForGroup(groupName));

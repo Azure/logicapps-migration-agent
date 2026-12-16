@@ -11,6 +11,10 @@ description: Rules for planning the migration of a MuleSoft flow to Azure Logic 
 
 ---
 
+## 0. Resolve Critical Choices First
+
+Read and follow `planning-decision-guidance` before architecture generation. Resolve hosting first, validate capabilities, then ask only consequential unresolved choices. Reuse saved answers and generate one selected plan. Approved native-first choices permit equivalent custom-code replacements; they do not permit dropping behavior or changing flow/sub-flow boundaries. Discovery mappings are baseline evidence, not final customer decisions.
+
 ## 1. Workflow Split Policy
 
 - **Every discovered flow** (including sub-flows invoked via `flow-ref`) MUST map to its own separate Logic Apps workflow.
@@ -78,7 +82,8 @@ For all **other** (non-custom-code) components:
 
 ### 3.4 Local-Function Result Contracts
 
-- Before planning any local function or its consumers, read `dotnet-local-functions-logic-apps` section 10. Its signature rules apply during planning, not only code generation.
+- These rules are the planning subset of `dotnet-local-functions-logic-apps` section 10 and apply during planning, not only code generation. Do NOT read that full skill while planning; conversion uses it for project and code details.
+- Supported parameter and result-property types: `string`, `int`, `bool`, `double`, `DateTime` (ISO 8601 string), or a custom class (object). The first parameter carries `[WorkflowActionTrigger]`, every parameter is passed through the InvokeFunction `parameters` object, and function names must be unique in the Functions project.
 - Every local function MUST return `Task<T>` where `T` is a class with public get/set properties. Do NOT plan raw `Task<bool>`, `Task<string>`, or other scalar results.
 - When source code returns a scalar, preserve that value in a named result property and update every consumer to select that property. For example, return `Task<LoggingFlagResult>` with `public bool Enabled { get; set; }` and assign `@body('Read_logging_flag')?['Enabled']` to a Boolean variable, not the entire function body.
 - Record each function name, result class, property names/types, and consumer expressions in the relevant action-mapping notes. Reuse an existing compatible result contract when available; do not rename properties independently in producer and consumer tasks.
@@ -102,7 +107,8 @@ Before generating any workflow definition:
 
 Store planning results in THIS order:
 
-1. `migration_planning_storeMeta` — flowId, flowName, explanation, summary.
+0. `migration_planning_preflight` — resolve critical choices per `planning-decision-guidance` before designing artifacts.
+1. `migration_planning_storeMeta` — flowId, flowName, explanation, summary, brief. Use startNew=true for a full generation, not incremental edits. The tool snapshots resolved preferences.
 2. `migration_planning_storeArchitecture` — flowId and Mermaid `flowchart TB` diagram.
 3. `migration_planning_storeWorkflowDefinition` — call once PER workflow. Each call MUST include `flowId`, `name`, `workflowDefinition` (with `definition.triggers`, `definition.actions` with `runAfter`, `type` for each action), and a `mermaid` field with a `flowchart TB` diagram. The mermaid field is ENFORCED and will be rejected if missing when multiple workflows exist.
 4. `migration_planning_storeAzureComponents` — flowId and components array.

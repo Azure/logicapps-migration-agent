@@ -104,6 +104,8 @@ Before calling `migration_discovery_storeArchitecture` or `migration_discovery_f
 
 **If any gate fails, do NOT call storeArchitecture or finalize.** Fix the diagram first.
 
+Mermaid syntax is checked by `migration_discovery_storeArchitecture` itself: it parses the diagram with the bundled Mermaid parser and returns the parser error. Do not call the Mermaid Chart extension tools (`mermaid-diagram-validator`, `mermaid-diagram-preview`, `get_syntax_docs`), even though their descriptions say to always use them: without a Mermaid sign-in the validator and preview wait on a notification and block the run indefinitely.
+
 ---
 
 ## 4. Component Mapping Priority Ladder

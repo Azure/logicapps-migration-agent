@@ -139,6 +139,7 @@ export class ChatPrompts {
         return (
             `@migration-planner Plan the migration for flow "${params.flowName}" (flowId: "${params.flowId}").\n` +
             'DECISION-FIRST PLANNING: Reuse known choices, ask only critical unresolved questions through migration_planning_preflight, then generate ONE selected plan. Make minor behavior-preserving choices yourself. Never generate full alternatives just to compare them. Stop if the user cancels.\n' +
+            'DESIGN ONLY: Planning produces the plan; it does not build, run, or test. Do not scaffold projects, start the Functions host or Azurite, deploy, or run workflows. Base capability decisions on source evidence, bundled docs, and reference workflows. When runtime parity cannot be confirmed that way, record the assumption, a gap, and the parity test for conversion, then finalize the plan.\n' +
             SKILL_AUTHORITY +
             GLOBAL_LOOKUP_POLICY +
             '\nREQUIRED SKILLS (read ALL before starting):\n' +
@@ -157,7 +158,7 @@ export class ChatPrompts {
             '2. If discovery analysis is available, use it. Otherwise fall back to migration_getArtifactDetails and migration_readSourceFile.\n' +
             '3. If any dependency or detail cannot be resolved from this flow group context, run full-project artifact search and source reads before finalizing the plan.\n' +
             '4. Read migration_planning_preflight, resolve hosting first, validate target capabilities, and resolve any critical broker/modernization choices. Follow planning-decision-guidance before designing the selected architecture.\n' +
-            '5. Generate Mermaid flowchart TB showing target architecture.\n' +
+            '5. Generate Mermaid flowchart TB showing target architecture. The planning store tools validate Mermaid with the bundled parser and return any error. Do not call the Mermaid Chart extension tools (mermaid-diagram-validator, mermaid-diagram-preview, get_syntax_docs), even though their descriptions say to always use them: without a Mermaid sign-in the validator and preview wait on a notification and block the run indefinitely.\n' +
             '6. Look up every component in skill `source-to-logic-apps-mapping`, then search reference workflows with those names.\n' +
             '7. Store one plan in the order from logic-apps-planning-rules. Call storeMeta with startNew=true and a brief containing scenario, indicative timeline, assumptions, tradeoffs, and evidenced modernization opportunities. Finalize once; history is saved automatically.'
         );
@@ -283,7 +284,7 @@ export class ChatPrompts {
             '3. If any required dependency/detail is unresolved, expand to full-project lookup (all artifacts), then continue analysis.\n' +
             '4. Perform dependency analysis per skill `dependency-and-decompilation-analysis` (decompile DLLs/JARs, classify missing deps).\n' +
             '5. Look up every component in skill `source-to-logic-apps-mapping`, then search reference docs with those names.\n' +
-            '6. Generate Mermaid architecture diagram per skill `analyse-source-design` rules.\n' +
+            '6. Generate Mermaid architecture diagram per skill `analyse-source-design` rules. migration_discovery_storeArchitecture validates it with the bundled Mermaid parser and returns any error. Do not call the Mermaid Chart extension tools (mermaid-diagram-validator, mermaid-diagram-preview, get_syntax_docs), even though their descriptions say to always use them: without a Mermaid sign-in the validator and preview wait on a notification and block the run indefinitely.\n' +
             `7. Store discovery results in the exact order specified by skill \`analyse-source-design\` (storeMeta → storeArchitecture → storeComponents → storeMessageFlow → storeGaps → storePatterns → storeDependencies → finalize), all with flowId="${params.flowId}".`
         );
     }
