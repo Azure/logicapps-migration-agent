@@ -1824,6 +1824,30 @@
                 "title": "Export Planning Report",
                 "category": "Logic Apps Migration Agent",
                 "icon": "$(file-text)"
+            },
+            {
+                "command": "logicAppsMigrationAgent.selectCustomSkillsFolder",
+                "title": "Select Custom Skills Folder",
+                "category": "Logic Apps Migration Agent",
+                "icon": "$(folder-opened)"
+            },
+            {
+                "command": "logicAppsMigrationAgent.resyncCustomSkills",
+                "title": "Re-sync Custom Skills",
+                "category": "Logic Apps Migration Agent",
+                "icon": "$(sync)"
+            },
+            {
+                "command": "logicAppsMigrationAgent.removeCustomSkillsFolder",
+                "title": "Remove Custom Skills Folder",
+                "category": "Logic Apps Migration Agent",
+                "icon": "$(close)"
+            },
+            {
+                "command": "logicAppsMigrationAgent.changeCustomSkillRole",
+                "title": "Change Custom Skill Role",
+                "category": "Logic Apps Migration Agent",
+                "icon": "$(edit)"
             }
         ],
         "viewsContainers": {
@@ -1842,6 +1866,10 @@
                     "name": "Home"
                 },
                 {
+                    "id": "logicAppsMigrationAgent.customSkills",
+                    "name": "Custom Skills"
+                },
+                {
                     "id": "logicAppsMigrationAgent.discovery",
                     "name": "Discovery Results"
                 },
@@ -1855,11 +1883,37 @@
             {
                 "view": "logicAppsMigrationAgent.discovery",
                 "contents": "No artifacts discovered yet.\n\n[Select Source Folder](command:logicAppsMigrationAgent.selectSourceFolder)"
+            },
+            {
+                "view": "logicAppsMigrationAgent.customSkills",
+                "contents": "Use your team's skills instead of the built-in ones. Each skill is a folder with a SKILL.md file.\n\n[Select Custom Skills Folder](command:logicAppsMigrationAgent.selectCustomSkillsFolder)"
             }
         ],
         "menus": {
-            "view/title": [],
-            "view/item/context": [],
+            "view/title": [
+                {
+                    "command": "logicAppsMigrationAgent.selectCustomSkillsFolder",
+                    "when": "view == logicAppsMigrationAgent.customSkills",
+                    "group": "navigation@1"
+                },
+                {
+                    "command": "logicAppsMigrationAgent.resyncCustomSkills",
+                    "when": "view == logicAppsMigrationAgent.customSkills && logicAppsMigrationAgent.customSkills.folderSet",
+                    "group": "navigation@2"
+                },
+                {
+                    "command": "logicAppsMigrationAgent.removeCustomSkillsFolder",
+                    "when": "view == logicAppsMigrationAgent.customSkills && logicAppsMigrationAgent.customSkills.folderSet",
+                    "group": "navigation@3"
+                }
+            ],
+            "view/item/context": [
+                {
+                    "command": "logicAppsMigrationAgent.changeCustomSkillRole",
+                    "when": "view == logicAppsMigrationAgent.customSkills && viewItem == customSkills.skill",
+                    "group": "inline"
+                }
+            ],
             "commandPalette": [
                 {
                     "command": "logicAppsMigrationAgent.start",
@@ -1967,6 +2021,16 @@
                     "type": "string",
                     "default": "eastus",
                     "description": "Azure region for provisioning resources"
+                },
+                "logicAppsMigrationAgent.customSkills.folder": {
+                    "type": "string",
+                    "default": "",
+                    "markdownDescription": "Folder with your team's skills (one folder per skill, each with a `SKILL.md`). They are copied into the workspace's `.github/skills` and used instead of the built-in skills where they overlap. Select it in the **Custom Skills** view."
+                },
+                "logicAppsMigrationAgent.customSkills.roles": {
+                    "type": "object",
+                    "default": {},
+                    "markdownDescription": "How each custom skill is used, by skill name: `role` (`override`, `replace`, `add`, `global` or `ignore`), optional `target` (built-in skill) and `stages` (`analyse`, `plan`, `create`, `execute`). Set it with **Change Custom Skill Role** in the Custom Skills view."
                 }
             }
         }

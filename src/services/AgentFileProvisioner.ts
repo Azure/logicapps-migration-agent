@@ -18,6 +18,17 @@ import * as fs from 'fs';
 import { LoggingService } from './LoggingService';
 import { WORKFLOW_COMPLETENESS_DECOMPILE_INSTRUCTION } from './DecompilationGuidance';
 import { StateManager } from './StateManager';
+import { CustomSkillsService } from './CustomSkillsService';
+import {
+    insertAgentTeamSection,
+    readSyncRecord,
+    renderAgentTeamSection,
+    syncSkillsFolder,
+    teamSectionMarker,
+    type AppliedTeamSkill,
+    type BuiltInSkill,
+    type MigrationAgent,
+} from './customSkills';
 
 // =============================================================================
 // Constants
@@ -48,6 +59,8 @@ const CONVERTER_VERSION_TAG = `<!-- migration-converter-agent v${CONVERTER_AGENT
 export class AgentFileProvisioner {
     private static instance: AgentFileProvisioner | undefined;
     private readonly logger = LoggingService.getInstance();
+    /** Team custom skills in `.github/skills`, listed in each agent's Team Skills section */
+    private teamSkills: readonly AppliedTeamSkill[] = [];
 
     private constructor() {}
 
@@ -77,17 +90,19 @@ export class AgentFileProvisioner {
         const agentDir = path.join(rootDir, AGENT_DIR);
         const agentFile = path.join(agentDir, AGENT_FILENAME);
 
+        // Skills first: the agent files list the team skills they apply
+        await this.provisionSkills(agentDir);
+
         // Check if file already exists with current version
         if (fs.existsSync(agentFile)) {
             const existing = fs.readFileSync(agentFile, 'utf-8');
-            if (existing.includes(ANALYSER_VERSION_TAG)) {
+            if (this.isCurrent(existing, ANALYSER_VERSION_TAG, 'analyser')) {
                 this.logger.debug(
                     `[AgentFileProvisioner] Agent file already at v${ANALYSER_AGENT_VERSION} — skipping`
                 );
                 // Still provision the planner and converter agents (may be missing)
                 await this.provisionPlannerAgent(agentDir);
                 await this.provisionConverterAgent(agentDir);
-                await this.provisionSkills(agentDir);
                 return false;
             }
             this.logger.debug('[AgentFileProvisioner] Updating agent file to new version');
@@ -105,9 +120,6 @@ export class AgentFileProvisioner {
         // Also provision the migration-planner and migration-converter agents
         await this.provisionPlannerAgent(agentDir);
         await this.provisionConverterAgent(agentDir);
-
-        // Provision skill files
-        await this.provisionSkills(agentDir);
         return true;
     }
 
@@ -119,7 +131,7 @@ export class AgentFileProvisioner {
 
         if (fs.existsSync(plannerFile)) {
             const existing = fs.readFileSync(plannerFile, 'utf-8');
-            if (existing.includes(PLANNER_VERSION_TAG)) {
+            if (this.isCurrent(existing, PLANNER_VERSION_TAG, 'planner')) {
                 this.logger.debug(
                     `[AgentFileProvisioner] Planner agent already at v${PLANNER_AGENT_VERSION} — skipping`
                 );
@@ -199,7 +211,10 @@ export class AgentFileProvisioner {
     }
 
     private buildAgentContent(): string {
-        return this.readAgentPrompt('migration-analyser.md', ANALYSER_VERSION_TAG);
+        return this.withTeamSkills(
+            this.readAgentPrompt('migration-analyser.md', ANALYSER_VERSION_TAG),
+            'analyser'
+        );
     }
 
     // -------------------------------------------------------------------------
@@ -207,11 +222,31 @@ export class AgentFileProvisioner {
     // -------------------------------------------------------------------------
 
     private buildPlannerAgentContent(): string {
-        return this.readAgentPrompt('migration-planner.md', PLANNER_VERSION_TAG);
+        return this.withTeamSkills(
+            this.readAgentPrompt('migration-planner.md', PLANNER_VERSION_TAG),
+            'planner'
+        );
     }
 
     private buildConverterAgentContent(): string {
-        return this.readAgentPrompt('migration-converter.md', CONVERTER_VERSION_TAG);
+        return this.withTeamSkills(
+            this.readAgentPrompt('migration-converter.md', CONVERTER_VERSION_TAG),
+            'converter'
+        );
+    }
+
+    /** Add the Team Skills section listing the team's custom skills (if any) to an agent. */
+    private withTeamSkills(content: string, agent: MigrationAgent): string {
+        return insertAgentTeamSection(content, renderAgentTeamSection(agent, this.teamSkills));
+    }
+
+    /** An agent file is current when it has this version and the same Team Skills section. */
+    private isCurrent(existing: string, versionTag: string, agent: MigrationAgent): boolean {
+        return (
+            existing.includes(versionTag) &&
+            teamSectionMarker(existing) ===
+                teamSectionMarker(renderAgentTeamSection(agent, this.teamSkills))
+        );
     }
 
     /**
@@ -222,7 +257,7 @@ export class AgentFileProvisioner {
 
         if (fs.existsSync(converterFile)) {
             const existing = fs.readFileSync(converterFile, 'utf-8');
-            if (existing.includes(CONVERTER_VERSION_TAG)) {
+            if (this.isCurrent(existing, CONVERTER_VERSION_TAG, 'converter')) {
                 this.logger.debug(
                     `[AgentFileProvisioner] Converter agent already at v${CONVERTER_AGENT_VERSION} — skipping`
                 );
@@ -268,25 +303,52 @@ export class AgentFileProvisioner {
     }
 
     /**
-     * Provision skill files into .github/skills/{skillname}/SKILL.md.
+     * Provision skill files into .github/skills/{skillname}/SKILL.md, with the team's
+     * custom skills applied (see CustomSkillsService).
      * Skills are reusable instruction sets that agents can reference.
      * They live at .github/skills/ (sibling to .github/agents/), not inside the agents folder.
      */
     private async provisionSkills(agentDir: string): Promise<void> {
-        // Determine source platform for platform-specific skills
-        const sourcePlatform = StateManager.getInstance().getState().sourcePlatform || 'biztalk';
-        // Map platform to skill subfolder name (default to biztalk for unknown platforms)
-        const normalizedPlatform = sourcePlatform.toLowerCase();
-        const platformFolder =
-            normalizedPlatform === 'mulesoft' || normalizedPlatform === 'tibco'
-                ? normalizedPlatform
-                : 'biztalk';
-
         // Skills go to .github/skills/, which is a sibling of .github/agents/
         const githubDir = path.dirname(agentDir); // .github/
         const skillsDir = path.join(githubDir, 'skills');
         await fs.promises.mkdir(skillsDir, { recursive: true });
 
+        const customSkills = CustomSkillsService.getInstance();
+        try {
+            const team = customSkills.prepareProvisioning(skillsDir);
+            const result = syncSkillsFolder({
+                skillsDir,
+                builtIns: this.getBuiltInSkills(),
+                team: team.team,
+                keepPrevious: team.keepPrevious,
+                versionTag: AgentFileProvisioner.SKILLS_VERSION_TAG,
+                sourceLabel: team.sourceLabel,
+            });
+            this.teamSkills = result.applied;
+            customSkills.recordApplied(result);
+        } catch (error) {
+            this.teamSkills = readSyncRecord(skillsDir)?.skills ?? [];
+            this.logger.warn(
+                `[AgentFileProvisioner] Failed to provision skills: ${error instanceof Error ? error.message : String(error)}`
+            );
+        }
+    }
+
+    /** Skill variant folder for the current source platform. */
+    public getPlatformFolder(): string {
+        // Determine source platform for platform-specific skills
+        const sourcePlatform = StateManager.getInstance().getState().sourcePlatform || 'biztalk';
+        // Map platform to skill subfolder name (default to biztalk for unknown platforms)
+        const normalizedPlatform = sourcePlatform.toLowerCase();
+        return normalizedPlatform === 'mulesoft' || normalizedPlatform === 'tibco'
+            ? normalizedPlatform
+            : 'biztalk';
+    }
+
+    /** The built-in skills provisioned into .github/skills, for the current platform. */
+    public getBuiltInSkills(): BuiltInSkill[] {
+        const platformFolder = this.getPlatformFolder();
         const skills: { folder: string; content: string }[] = [
             {
                 folder: 'planning-decision-guidance',
@@ -372,21 +434,7 @@ export class AgentFileProvisioner {
                 ),
             },
         ];
-
-        for (const skill of skills) {
-            const skillDir = path.join(skillsDir, skill.folder);
-            await fs.promises.mkdir(skillDir, { recursive: true });
-            const skillFile = path.join(skillDir, 'SKILL.md');
-            // Check version — skip if already at current version
-            if (fs.existsSync(skillFile)) {
-                const existing = fs.readFileSync(skillFile, 'utf-8');
-                if (existing.includes(AgentFileProvisioner.SKILLS_VERSION_TAG)) {
-                    continue;
-                }
-            }
-            await fs.promises.writeFile(skillFile, skill.content, 'utf-8');
-            this.logger.debug(`[AgentFileProvisioner] Provisioned skill: ${skill.folder}/SKILL.md`);
-        }
+        return skills.map((skill) => ({ name: skill.folder, content: skill.content }));
     }
 
     /**

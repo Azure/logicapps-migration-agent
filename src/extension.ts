@@ -15,6 +15,7 @@ import { StorageService } from './services/StorageService';
 import { StateManager } from './services/StateManager';
 import { ErrorHandler } from './errors/ErrorHandler';
 import { registerTreeViewProviders } from './ui/sidebar';
+import { registerCustomSkills } from './ui/sidebar/CustomSkillsView';
 
 // Stage Infrastructure Services (Phase 5)
 import { ToolRegistry } from './services/tools';
@@ -341,6 +342,9 @@ async function registerCommands(context: vscode.ExtensionContext): Promise<void>
 async function registerTreeViews(context: vscode.ExtensionContext): Promise<void> {
     // Register all tree view providers for the migration sidebar
     registerTreeViewProviders(context);
+
+    // Custom Skills view, commands and service (team skills used instead of built-in ones)
+    disposables.push(registerCustomSkills(context));
 
     // Register Discovery tree view provider (Phase 6)
     const discoveryTreeDisposable = registerDiscoveryTreeProvider(context);
