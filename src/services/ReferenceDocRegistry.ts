@@ -750,7 +750,9 @@ function selectMatchingSections(
         }
         matchedSections++;
         const body =
-            section.text.length <= limit / 2 ? section.text.trim() : excerpt(section.text, terms);
+            section.text.length <= limit / 2 || countMatchedTerms(section.text, terms) === 0
+                ? section.text.trim()
+                : excerpt(section.text, terms);
         const piece = section.path ? `[${section.path}]\n${body}` : body;
         if (used + piece.length > limit) {
             truncated = true;
@@ -764,6 +766,9 @@ function selectMatchingSections(
         parts.push(piece);
         used += piece.length + 2;
     });
+    if (truncated) {
+        return { ...sliceReferenceDoc(content, { maxChars: limit }), matchedSections };
+    }
     return { content: parts.join('\n\n'), truncated, matchedSections };
 }
 
