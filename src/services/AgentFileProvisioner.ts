@@ -401,7 +401,10 @@ export class AgentFileProvisioner {
                     continue;
                 }
                 // Keep direct edits before updating; teams should move them to CUSTOM.md
-                if (isEditedManagedSkill(existing)) {
+                if (
+                    isEditedManagedSkill(existing) ||
+                    !/<!-- managed-skill sha256:[0-9a-f]{64} -->\s*$/.test(existing)
+                ) {
                     await fs.promises.writeFile(`${skillFile}.bak`, existing, 'utf-8');
                     editedSkills.push(skill.folder);
                 }
