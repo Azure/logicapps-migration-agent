@@ -1,0 +1,29 @@
+BROKER SCHEMA com.acme
+PATH com.acme.common;
+
+-- Note: PASSTHRU in this comment must not be counted.
+CREATE COMPUTE MODULE OrderFlow_Compute
+	DECLARE dbPassword EXTERNAL CHARACTER '';
+	DECLARE orderCount SHARED INTEGER 0;
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		DECLARE EXIT HANDLER FOR SQLSTATE LIKE '%'
+		BEGIN
+			THROW USER EXCEPTION VALUES('Order transform failed');
+		END;
+		SET OutputRoot = InputRoot;
+		SET OutputRoot.JSON.Data.total = InputRoot.JSON.Data.qty * InputRoot.JSON.Data.price;
+		DECLARE rows ROW;
+		SET rows.r[] = PASSTHRU('SELECT * FROM ORDERS WHERE ID = ' || InputRoot.JSON.Data.id);
+		INSERT INTO Database.ORDERS_AUDIT(ID) VALUES(InputRoot.JSON.Data.id);
+		SET orderCount = orderCount + 1;
+		DECLARE apiToken CHARACTER 'FixtureTokenLiteral';
+		PROPAGATE TO TERMINAL 'out';
+		RETURN FALSE;
+	END;
+
+	CREATE PROCEDURE CallValidator(IN payload CHARACTER) RETURNS BOOLEAN
+	LANGUAGE JAVA
+	EXTERNAL NAME "com.acme.Validator.validate";
+END MODULE;

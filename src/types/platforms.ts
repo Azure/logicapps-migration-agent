@@ -10,7 +10,7 @@
 /**
  * Supported source platform identifiers.
  */
-export type SourcePlatform = 'biztalk' | 'mulesoft' | 'tibco';
+export type SourcePlatform = 'biztalk' | 'mulesoft' | 'tibco' | 'ibmace';
 
 /**
  * Platform display metadata.
@@ -53,6 +53,13 @@ export const SUPPORTED_PLATFORMS: PlatformInfo[] = [
         description: 'TIBCO BW5/BW6 projects and process definitions',
         icon: '$(symbol-event)',
         filePatterns: ['tibco.xml', 'TIBCO.xml', 'module.bwm', '.process', '.bwp'],
+    },
+    {
+        id: 'ibmace',
+        label: 'IBM App Connect Enterprise / IIB',
+        description: 'IBM App Connect Enterprise 11/12 and Integration Bus 9/10',
+        icon: '$(type-hierarchy)',
+        filePatterns: ['.msgflow', '.subflow', '.esql', '.policyxml', 'application.descriptor'],
     },
 ];
 

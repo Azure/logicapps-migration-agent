@@ -5,6 +5,7 @@
  * - BizTalk Server (fully implemented)
  * - MuleSoft (fully implemented)
  * - TIBCO BusinessWorks (basic implementation)
+ * - IBM App Connect Enterprise / Integration Bus (message flows, ESQL, policies, maps, projects)
  *
  * @module parsers
  */
@@ -54,6 +55,15 @@ export { MuleSoftFlowParser, MuleSoftDataWeaveParser, MuleSoftProjectParser } fr
 // TIBCO Parsers (basic implementation)
 export { TIBCOProjectParser, TIBCOProcessParser } from './tibco';
 
+// IBM ACE / IIB Parsers
+export {
+    IbmAceProjectParser,
+    IbmAceMessageFlowParser,
+    IbmAceEsqlParser,
+    IbmAcePolicyParser,
+    IbmAceMapParser,
+} from './ibmace';
+
 // Stub Parsers (work in progress)
 export { MuleSoftAPISpecParser, GenericXMLParser } from './stubs';
 
@@ -72,6 +82,13 @@ import {
 } from './biztalk';
 import { MuleSoftFlowParser, MuleSoftDataWeaveParser, MuleSoftProjectParser } from './mulesoft';
 import { TIBCOProjectParser, TIBCOProcessParser } from './tibco';
+import {
+    IbmAceProjectParser,
+    IbmAceMessageFlowParser,
+    IbmAceEsqlParser,
+    IbmAcePolicyParser,
+    IbmAceMapParser,
+} from './ibmace';
 import { MuleSoftAPISpecParser, GenericXMLParser } from './stubs';
 
 /**
@@ -98,6 +115,13 @@ export function initializeParsers(): void {
     // TIBCO parsers (basic implementation)
     defaultParserRegistry.register(new TIBCOProjectParser());
     defaultParserRegistry.register(new TIBCOProcessParser());
+
+    // IBM ACE / IIB parsers
+    defaultParserRegistry.register(new IbmAceProjectParser());
+    defaultParserRegistry.register(new IbmAceMessageFlowParser());
+    defaultParserRegistry.register(new IbmAceEsqlParser());
+    defaultParserRegistry.register(new IbmAcePolicyParser());
+    defaultParserRegistry.register(new IbmAceMapParser());
 
     // MuleSoft API spec parser (stub — RAML/OAS parsing planned)
     defaultParserRegistry.register(new MuleSoftAPISpecParser());

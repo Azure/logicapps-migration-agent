@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mappingRoot xmlns="http://www.ibm.com/2008/ccl/Mapping" domainID="com.ibm.msl.mapping.xml" domainIDExtension="mb" mainMap="true" targetNamespace="default" version="8.0.5.0">
+    <input path="/Order.xsd" var="var"/>
+    <output path="/Invoice.xsd" var="var1"/>
+    <namespaces>
+        <namespace kind="supplement" prefix="in" uri="http://acme.com/order"/>
+    </namespaces>
+    <generation engine="xquery"/>
+    <mappingDeclaration name="OrderTransform">
+        <input path="$var/mb:msg(Order,assembly,XMLNSC,Properties)" var="MessageAssembly"/>
+        <output path="$var1/mb:msg(Invoice,assembly,XMLNSC,Properties)" var="MessageAssembly1"/>
+        <move>
+            <input path="$MessageAssembly/Order/id"/>
+            <output path="$MessageAssembly1/Invoice/orderId"/>
+        </move>
+        <foreach>
+            <input path="$MessageAssembly/Order/OrderLines/line"/>
+            <output path="$MessageAssembly1/Invoice/items/item"/>
+            <move>
+                <input path="sku"/>
+                <output path="code"/>
+            </move>
+        </foreach>
+        <customFunction lang="java" ref="java:com.acme.Pricing#calculate"/>
+    </mappingDeclaration>
+</mappingRoot>

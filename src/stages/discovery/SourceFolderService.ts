@@ -57,6 +57,14 @@ const PLATFORM_FILE_PATTERNS: Record<
         { patterns: ['*.substvar'], confidence: 'medium' },
         { patterns: ['*.xsd', '*.wsdl', '*.xsl', '*.xslt'], confidence: 'low' },
     ],
+    ibmace: [
+        { patterns: ['*.msgflow', '*.subflow'], confidence: 'high' },
+        { patterns: ['*.esql'], confidence: 'high' },
+        { patterns: ['application.descriptor', 'library.descriptor'], confidence: 'high' },
+        { patterns: ['*.policyxml', 'policy.descriptor'], confidence: 'medium' },
+        { patterns: ['*.bar'], confidence: 'medium' },
+        { patterns: ['*.map', '*.xsd', '*.wsdl'], confidence: 'low' },
+    ],
     generic: [{ patterns: ['*.xml', '*.json'], confidence: 'low' }],
 };
 

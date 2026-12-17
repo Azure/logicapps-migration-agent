@@ -16,7 +16,7 @@
  * Each platform has specialized parsers that convert platform-specific
  * artifacts into the normalized IR format.
  */
-export type SourcePlatformType = 'biztalk' | 'mulesoft' | 'tibco' | 'generic'; // For generic XML/JSON inputs
+export type SourcePlatformType = 'biztalk' | 'mulesoft' | 'tibco' | 'ibmace' | 'generic'; // For generic XML/JSON inputs
 
 /**
  * Target platforms for conversion output.
@@ -83,6 +83,10 @@ export type SourceFileType =
     | 'raml' // RAML API spec
     | 'json' // JSON (various)
     | 'yaml' // YAML config
+    | 'msgflow' // IBM ACE/IIB message flow
+    | 'subflow' // IBM ACE/IIB subflow
+    | 'esql' // IBM ACE/IIB ESQL module
+    | 'policyxml' // IBM ACE policy
     // Semantic types (for parser use)
     | 'orchestration' // Workflow/orchestration artifact
     | 'map' // Data transformation map
@@ -91,6 +95,7 @@ export type SourceFileType =
     | 'binding' // Binding configuration
     | 'project' // Project file
     | 'flow' // Flow definition (generic)
+    | 'policy' // Policy / deployable configuration
     | 'transform' // Transformation (generic)
     | 'config' // Configuration file
     | 'api-spec' // API specification

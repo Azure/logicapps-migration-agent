@@ -2012,6 +2012,10 @@ export class SourceFlowVisualizer implements vscode.Disposable {
                 sourceLogo = '';
                 sourceLabel = 'TIBCO BW';
                 break;
+            case 'ibmace':
+                sourceLogo = '';
+                sourceLabel = 'IBM ACE';
+                break;
             case 'mulesoft':
                 sourceLogo = '';
                 sourceLabel = 'MuleSoft';
@@ -2082,59 +2086,82 @@ export class SourceFlowVisualizer implements vscode.Disposable {
 
         // Detect the source platform for platform-aware UI content
         const sourcePlatform = ConfigurationService.getInstance().getSourcePlatform();
+        const sourcePlatformShortName =
+            sourcePlatform === 'tibco'
+                ? 'TIBCO'
+                : sourcePlatform === 'mulesoft'
+                  ? 'MuleSoft'
+                  : sourcePlatform === 'ibmace'
+                    ? 'IBM ACE'
+                    : 'BizTalk';
 
         // Component type explanations for education (platform-aware)
         const componentExplanations: Record<string, string> =
-            sourcePlatform === 'tibco'
+            sourcePlatform === 'ibmace'
                 ? {
-                      Process:
-                          'A TIBCO BusinessWorks process that defines the execution flow using activities, transitions, and groups.',
-                      Starter:
-                          'Entry point activity that triggers process execution (e.g., HTTP Receiver, JMS Queue Receiver, Timer).',
-                      Activity:
-                          'A unit of work within a process (e.g., JDBC Query, Write File, Send HTTP Request, Transform XML).',
-                      Connection:
-                          'Shared resource defining connectivity to external systems (e.g., JDBC Connection, JMS Connection, HTTP Connection).',
-                      'Sub-Process':
-                          'A reusable process invoked from other processes, enabling modular design.',
-                      Transition:
-                          'Control flow between activities defining execution order and conditional routing.',
-                      Group: 'A container for activities that can apply iteration, transaction, or error handling scope.',
-                      Schema: 'XSD definition that describes the structure of messages (elements, attributes, data types).',
-                      XSLT: 'XSLT-based transformation that converts messages from one schema format to another.',
+                      'Message Flow':
+                          'An IBM ACE/IIB message flow (.msgflow) wiring nodes together from an input node to one or more output nodes.',
+                      'Input Node':
+                          'Entry point that starts the flow (e.g., HTTPInput, MQInput, FileInput, KafkaConsumer, TimeoutNotification).',
+                      Node: 'A built-in processing node (e.g., Compute, Filter, Route, Mapping, MQOutput, HTTPRequest).',
+                      Subflow:
+                          'A reusable fragment (.subflow) embedded in other flows; it is expanded inline at deployment time.',
+                      ESQL: 'Extended SQL code (.esql) executed by Compute, Filter and Database nodes to transform and route messages.',
+                      Map: 'Graphical data map (.map) that transforms messages between models.',
+                      Policy: 'ACE policy (.policyxml) that externalises connection settings for MQ, JDBC, Kafka, SMTP and more.',
+                      Schema: 'XSD or DFDL definition that describes the structure of messages.',
                   }
-                : sourcePlatform === 'mulesoft'
+                : sourcePlatform === 'tibco'
                   ? {
-                        Flow: 'A MuleSoft flow defining message processing from source to one or more processors.',
-                        Source: 'Entry point that triggers flow execution (e.g., HTTP Listener, Scheduler, JMS Subscriber).',
-                        Processor:
-                            'A component that processes, transforms, or routes messages within a flow.',
-                        Connector:
-                            'Configuration for connecting to external systems (e.g., Database, HTTP, Salesforce).',
-                        Transform:
-                            'DataWeave transformation for converting message payloads between formats.',
-                        'Sub-Flow':
-                            'A reusable set of processors that can be referenced from other flows.',
-                        'Error Handler': 'Defines how errors are caught and handled within a flow.',
-                    }
-                  : {
-                        'Receive Location':
-                            'Entry point where messages enter BizTalk. Configured with an adapter (FILE, HTTP, etc.) to poll or listen for incoming data.',
-                        'Receive Port':
-                            'Container for one or more Receive Locations. Defines the message type and optional pipeline processing.',
-                        'Receive Pipeline':
-                            'Processes incoming messages - decodes, disassembles, validates XML, and promotes properties for routing.',
-                        'Message Box':
-                            'Central SQL Server database that stores all messages. Uses publish/subscribe pattern to route messages to subscribers.',
-                        Orchestration:
-                            'Visual workflow that coordinates business processes. Contains shapes for receiving, sending, transforming, and making decisions.',
-                        Map: 'XSLT-based transformation that converts messages from one schema format to another.',
+                        Process:
+                            'A TIBCO BusinessWorks process that defines the execution flow using activities, transitions, and groups.',
+                        Starter:
+                            'Entry point activity that triggers process execution (e.g., HTTP Receiver, JMS Queue Receiver, Timer).',
+                        Activity:
+                            'A unit of work within a process (e.g., JDBC Query, Write File, Send HTTP Request, Transform XML).',
+                        Connection:
+                            'Shared resource defining connectivity to external systems (e.g., JDBC Connection, JMS Connection, HTTP Connection).',
+                        'Sub-Process':
+                            'A reusable process invoked from other processes, enabling modular design.',
+                        Transition:
+                            'Control flow between activities defining execution order and conditional routing.',
+                        Group: 'A container for activities that can apply iteration, transaction, or error handling scope.',
                         Schema: 'XSD definition that describes the structure of messages (elements, attributes, data types).',
-                        'Send Pipeline':
-                            'Processes outgoing messages - assembles, encodes, and signs/encrypts as needed.',
-                        'Send Port':
-                            'Exit point that delivers messages to external systems. Can be static (fixed destination) or dynamic (runtime routing).',
-                    };
+                        XSLT: 'XSLT-based transformation that converts messages from one schema format to another.',
+                    }
+                  : sourcePlatform === 'mulesoft'
+                    ? {
+                          Flow: 'A MuleSoft flow defining message processing from source to one or more processors.',
+                          Source: 'Entry point that triggers flow execution (e.g., HTTP Listener, Scheduler, JMS Subscriber).',
+                          Processor:
+                              'A component that processes, transforms, or routes messages within a flow.',
+                          Connector:
+                              'Configuration for connecting to external systems (e.g., Database, HTTP, Salesforce).',
+                          Transform:
+                              'DataWeave transformation for converting message payloads between formats.',
+                          'Sub-Flow':
+                              'A reusable set of processors that can be referenced from other flows.',
+                          'Error Handler':
+                              'Defines how errors are caught and handled within a flow.',
+                      }
+                    : {
+                          'Receive Location':
+                              'Entry point where messages enter BizTalk. Configured with an adapter (FILE, HTTP, etc.) to poll or listen for incoming data.',
+                          'Receive Port':
+                              'Container for one or more Receive Locations. Defines the message type and optional pipeline processing.',
+                          'Receive Pipeline':
+                              'Processes incoming messages - decodes, disassembles, validates XML, and promotes properties for routing.',
+                          'Message Box':
+                              'Central SQL Server database that stores all messages. Uses publish/subscribe pattern to route messages to subscribers.',
+                          Orchestration:
+                              'Visual workflow that coordinates business processes. Contains shapes for receiving, sending, transforming, and making decisions.',
+                          Map: 'XSLT-based transformation that converts messages from one schema format to another.',
+                          Schema: 'XSD definition that describes the structure of messages (elements, attributes, data types).',
+                          'Send Pipeline':
+                              'Processes outgoing messages - assembles, encodes, and signs/encrypts as needed.',
+                          'Send Port':
+                              'Exit point that delivers messages to external systems. Can be static (fixed destination) or dynamic (runtime routing).',
+                      };
         const explanationsJson = JSON.stringify(componentExplanations);
 
         const cachedBadge = isCached ? '<span class="badge badge-cached">Cached</span>' : '';
@@ -3494,7 +3521,7 @@ export class SourceFlowVisualizer implements vscode.Disposable {
         <button class="tab" onclick="showTab('dependencies')">Missing Dependencies ${depTabBadge}</button>
         <button class="tab" onclick="showTab('gaps')">Gap Analysis ${gapBadge}</button>
         <button class="tab" onclick="showTab('patterns')">Patterns ${patternBadge}</button>
-        <button class="tab" onclick="showTab('learn')">Learn ${sourcePlatform === 'tibco' ? 'TIBCO' : sourcePlatform === 'mulesoft' ? 'MuleSoft' : 'BizTalk'}</button>
+        <button class="tab" onclick="showTab('learn')">Learn ${sourcePlatformShortName}</button>
     </div>
     
     <!-- Diagram Tab -->
@@ -3555,7 +3582,7 @@ export class SourceFlowVisualizer implements vscode.Disposable {
     <div id="tab-flow" class="tab-content">
         <h2 style="margin-bottom: 24px;">Step-by-Step Message Flow</h2>
         ${SourceFlowVisualizer.getMigrationBannerHtml(sourcePlatform)}
-        <p style="margin-bottom: 24px; opacity: 0.8;">Follow the journey of a message through the ${sourcePlatform === 'tibco' ? 'TIBCO' : sourcePlatform === 'mulesoft' ? 'MuleSoft' : 'BizTalk'} integration:</p>
+        <p style="margin-bottom: 24px; opacity: 0.8;">Follow the journey of a message through the ${sourcePlatformShortName} integration:</p>
         <div class="flow-timeline" id="flowTimeline">
             <!-- Populated by JavaScript -->
         </div>
@@ -3591,7 +3618,7 @@ export class SourceFlowVisualizer implements vscode.Disposable {
     <!-- Patterns Tab -->
     <div id="tab-patterns" class="tab-content">
         <h2 style="margin-bottom: 8px;">Migration Patterns</h2>
-        <p style="margin-bottom: 24px; opacity: 0.8;">${sourcePlatform === 'tibco' ? 'TIBCO' : sourcePlatform === 'mulesoft' ? 'MuleSoft' : 'BizTalk'} integration patterns detected in this flow and how they translate to Azure Logic Apps Standard.</p>
+        <p style="margin-bottom: 24px; opacity: 0.8;">${sourcePlatformShortName} integration patterns detected in this flow and how they translate to Azure Logic Apps Standard.</p>
         <div id="patternsContainer">
             <!-- Populated by JavaScript -->
         </div>
@@ -3600,8 +3627,103 @@ export class SourceFlowVisualizer implements vscode.Disposable {
     <!-- Learn Tab -->
     <div id="tab-learn" class="tab-content">
         ${
-            sourcePlatform === 'tibco'
+            sourcePlatform === 'ibmace'
                 ? `
+        <h2 style="margin-bottom: 24px;">Understanding IBM App Connect Enterprise Architecture</h2>
+
+        <div class="education-section">
+            <h3>Message Flow Building Blocks</h3>
+
+            <div class="concept-card">
+                <div class="concept-title">
+                    <span class="concept-icon" style="background: #4CAF50;"></span>
+                    Input Nodes (Inbound)
+                </div>
+                <div class="concept-desc">
+                    Messages enter a flow through <strong>input nodes</strong> such as HTTPInput, SOAPInput, MQInput, JMSInput,
+                    FileInput, KafkaConsumer or TimeoutNotification. Each input node starts its own thread of processing.
+                </div>
+            </div>
+
+            <div class="concept-card">
+                <div class="concept-title">
+                    <span class="concept-icon" style="background: #607D8B;"></span>
+                    Message Flows &amp; Subflows
+                </div>
+                <div class="concept-desc">
+                    A <strong>message flow</strong> (.msgflow) wires nodes together through terminals (Out, Failure, Catch).
+                    Reusable <strong>subflows</strong> (.subflow) are embedded and expanded inline at deployment time.
+                </div>
+            </div>
+
+            <div class="concept-card">
+                <div class="concept-title">
+                    <span class="concept-icon" style="background: #9C27B0;"></span>
+                    ESQL, Java &amp; Maps (Logic)
+                </div>
+                <div class="concept-desc">
+                    Compute, Filter and Database nodes run <strong>ESQL</strong> modules; JavaCompute nodes run Java classes;
+                    Mapping nodes run graphical <strong>maps</strong>. This is where most business logic lives.
+                </div>
+            </div>
+
+            <div class="concept-card">
+                <div class="concept-title">
+                    <span class="concept-icon" style="background: #FF9800;"></span>
+                    Policies &amp; Configurable Services
+                </div>
+                <div class="concept-desc">
+                    Connection details for MQ, JDBC, Kafka, SMTP and other endpoints are externalised as ACE
+                    <strong>policies</strong> (.policyxml) or IIB <strong>configurable services</strong>.
+                </div>
+            </div>
+
+            <div class="concept-card">
+                <div class="concept-title">
+                    <span class="concept-icon" style="background: #2196F3;"></span>
+                    Applications, Libraries &amp; Deployment
+                </div>
+                <div class="concept-desc">
+                    Flows are organised into <strong>applications</strong>, <strong>static</strong> and <strong>shared libraries</strong>,
+                    packaged as BAR files and deployed to integration servers (ACE) or execution groups (IIB).
+                </div>
+            </div>
+        </div>
+
+        <div class="education-section">
+            <h3>Migration to Azure Logic Apps</h3>
+
+            <div class="concept-card">
+                <div class="concept-desc">
+                    When migrating to Azure Logic Apps, each IBM ACE component maps to an Azure equivalent:
+                    <ul style="margin-top: 12px;">
+                        <li><strong>Input nodes</strong> → Logic Apps triggers (HTTP Request, IBM MQ, Service Bus, File, Recurrence)</li>
+                        <li><strong>Message flows</strong> → Logic Apps Standard workflows</li>
+                        <li><strong>Subflows</strong> → Nested workflows or inline Scope actions</li>
+                        <li><strong>ESQL / JavaCompute</strong> → Workflow actions, Liquid/Data Mapper maps or .NET local functions</li>
+                        <li><strong>Failure/Catch terminals</strong> → Scope actions with Run After (Failed) handlers</li>
+                        <li><strong>Policies</strong> → Connections and app settings with secrets in Azure Key Vault</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="education-section">
+            <h3>Official Documentation</h3>
+
+            <div class="concept-card">
+                <div class="concept-desc">
+                    For comprehensive IBM App Connect Enterprise documentation, refer to the official resources:
+                    <ul style="margin-top: 12px;">
+                        <li><a href="https://www.ibm.com/docs/en/app-connect/12.0" style="color: var(--vscode-textLink-foreground);">IBM App Connect Enterprise 12.0 Documentation</a></li>
+                        <li><a href="https://www.ibm.com/docs/en/integration-bus/10.0" style="color: var(--vscode-textLink-foreground);">IBM Integration Bus 10.0 Documentation</a></li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+        `
+                : sourcePlatform === 'tibco'
+                  ? `
         <h2 style="margin-bottom: 24px;">Understanding TIBCO BusinessWorks Architecture</h2>
         
         <div class="education-section">
@@ -3699,7 +3821,7 @@ export class SourceFlowVisualizer implements vscode.Disposable {
             </div>
         </div>
         `
-                : `
+                  : `
         <h2 style="margin-bottom: 24px;">Understanding BizTalk Architecture</h2>
         
         <div class="education-section">
@@ -3796,7 +3918,7 @@ export class SourceFlowVisualizer implements vscode.Disposable {
         const dependencyAnalysis = ${dependencyAnalysisJson};
         const gapAnalysis = ${gapAnalysisJson};
         const migrationPatterns = ${migrationPatternsJson};
-        const sourcePlatformName = '${sourcePlatform === 'tibco' ? 'TIBCO' : sourcePlatform === 'mulesoft' ? 'MuleSoft' : 'BizTalk'}';
+        const sourcePlatformName = '${sourcePlatformShortName}';
         
         // ── Zoom State (per flow group) ──
         const ZOOM_STEP = 0.1;
