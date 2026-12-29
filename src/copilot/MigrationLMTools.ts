@@ -326,7 +326,11 @@ interface ConversionFinalizeInput {
 // Helper: Compact Artifact Summary
 // ============================================================================
 
-function buildCompactSummary(a: ParsedArtifact): Record<string, unknown> {
+/** Exported for unit tests. */
+export function buildCompactSummary(
+    a: ParsedArtifact,
+    options: { includeIibDetails?: boolean } = {}
+): Record<string, unknown> {
     const summary: Record<string, unknown> = {
         id: a.id,
         name: a.name,
@@ -389,7 +393,95 @@ function buildCompactSummary(a: ParsedArtifact): Record<string, unknown> {
         summary.actionTypes = [...new Set(a.ir.actions.map((act) => act.type))];
     }
 
+    // IBM IIB / ACE only: only IIB parsers write `extensions.iib`, so summaries for
+    // other platforms are unchanged.
+    if (options.includeIibDetails) {
+        const iib = buildIibDetails(a);
+        if (iib) {
+            summary.iib = iib;
+        }
+    }
+
     return summary;
+}
+
+const IIB_DETAILS_ARRAY_LIMIT = 200;
+
+/**
+ * IIB parser output the IIB skills rely on: the node graph and reference lists
+ * (`extensions.iib`), input-node entry points, ESQL module to file resolution,
+ * and migration gaps. Large arrays are capped; capped keys are listed in `truncated`.
+ */
+function buildIibDetails(a: ParsedArtifact): Record<string, unknown> | undefined {
+    const ext = (a.ir.extensions as Record<string, unknown> | undefined)?.iib;
+    if (!isPlainObject(ext)) {
+        return undefined;
+    }
+
+    const truncated: string[] = [];
+    const cap = <T>(key: string, items: readonly T[]): T[] => {
+        if (items.length <= IIB_DETAILS_ARRAY_LIMIT) {
+            return [...items];
+        }
+        truncated.push(`${key} (first ${IIB_DETAILS_ARRAY_LIMIT} of ${items.length})`);
+        return items.slice(0, IIB_DETAILS_ARRAY_LIMIT);
+    };
+
+    const details: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(ext)) {
+        details[key] = Array.isArray(value) ? cap(key, value) : value;
+    }
+
+    const triggers = a.ir.triggers ?? [];
+    if (triggers.length > 0) {
+        details.entryPoints = cap(
+            'entryPoints',
+            triggers.map((t) => {
+                const record = t as unknown as Record<string, unknown>;
+                const source = (record.sourceMapping as { iib?: Record<string, unknown> })?.iib;
+                const target = record.targetMapping as Record<string, unknown> | undefined;
+                return {
+                    name: t.name,
+                    type: t.type,
+                    nodeType: source?.nodeType,
+                    config: record.config,
+                    logicAppsTrigger: target?.logicAppsAction,
+                };
+            })
+        );
+    }
+
+    const esqlFiles = (a.ir.dependencies?.customCode ?? [])
+        .map((dep) => dep as unknown as Record<string, unknown>)
+        .filter((dep) => dep.language === 'esql')
+        .map((dep) => ({
+            module: dep.name,
+            qualifiedName: (dep.components as { class?: string }[] | undefined)?.[0]?.class,
+            esqlFile: dep.esqlFile ?? null,
+            usedBy: dep.usedBy,
+        }));
+    if (esqlFiles.length > 0) {
+        details.esqlFiles = cap('esqlFiles', esqlFiles);
+    }
+
+    const gaps = a.ir.gaps ?? [];
+    if (gaps.length > 0) {
+        details.gaps = cap(
+            'gaps',
+            gaps.map((g) => ({
+                id: g.id,
+                category: g.category,
+                severity: g.severity,
+                title: g.title,
+                resolution: g.resolution?.pattern ?? g.resolution?.strategy,
+            }))
+        );
+    }
+
+    if (truncated.length > 0) {
+        details.truncated = truncated;
+    }
+    return details;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -830,7 +922,7 @@ class GetArtifactDetailsTool implements vscode.LanguageModelTool<GetArtifactDeta
         const idSet = new Set(artifactIds);
 
         const matched = allArtifacts.filter((a) => idSet.has(a.id));
-        const details = matched.map((a) => buildCompactSummary(a));
+        const details = matched.map((a) => buildCompactSummary(a, { includeIibDetails: true }));
 
         logger.debug(
             `[LMTool] migration_getArtifactDetails: ${artifactIds.length} requested, ${matched.length} found`

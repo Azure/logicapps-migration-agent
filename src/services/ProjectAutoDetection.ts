@@ -156,6 +156,7 @@ export class ProjectAutoDetection implements vscode.Disposable {
             biztalk: 'BizTalk Server',
             mulesoft: 'MuleSoft Anypoint',
             tibco: 'TIBCO BusinessWorks',
+            iib: 'IBM Integration Bus / ACE',
             generic: 'Generic Integration',
         };
 

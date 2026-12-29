@@ -1999,6 +1999,40 @@ export class SourceFlowVisualizer implements vscode.Disposable {
     }
 
     /**
+     * Component type explanations shown for IBM IIB / ACE sources.
+     */
+    private static readonly IIB_COMPONENT_EXPLANATIONS: Record<string, string> = {
+        'Message Flow':
+            'An IIB/ACE message flow (.msgflow): a graph of nodes wired terminal-to-terminal that processes each message from an input node to one or more output/reply nodes.',
+        Subflow:
+            'A reusable fragment (.subflow) with Input/Output terminals, embedded in message flows (REST API operations and SOAP handlers are also subflows).',
+        'Input Node':
+            'Entry point that starts the flow (e.g. MQ Input, HTTP Input, SOAP Input, File Input, Timeout Notification).',
+        Node: 'A unit of processing (Compute, Mapping, Route, Filter, Database, HTTP Request, MQ Output, TryCatch, ...).',
+        'ESQL Module':
+            'ESQL code (.esql) executed by Compute, Filter, and Database nodes; declared in a broker schema.',
+        Map: 'Graphical data map (.map) used by Mapping nodes to transform message trees.',
+        Policy: 'ACE policy (.policyxml) holding connection settings (MQ endpoint, JDBC, TCP/IP, security profile, user-defined properties).',
+        Schema: 'XSD / DFDL / message set definition describing the structure of messages.',
+    };
+
+    /**
+     * Short display name of the source platform used in UI labels.
+     */
+    private static getPlatformShortName(platform: string): string {
+        switch (platform) {
+            case 'tibco':
+                return 'TIBCO';
+            case 'mulesoft':
+                return 'MuleSoft';
+            case 'iib':
+                return 'IIB';
+            default:
+                return 'BizTalk';
+        }
+    }
+
+    /**
      * Returns inline SVG logos and a migration banner showing Source → Logic Apps.
      */
     private static getMigrationBannerHtml(platform: string): string {
@@ -2015,6 +2049,10 @@ export class SourceFlowVisualizer implements vscode.Disposable {
             case 'mulesoft':
                 sourceLogo = '';
                 sourceLabel = 'MuleSoft';
+                break;
+            case 'iib':
+                sourceLogo = '';
+                sourceLabel = 'IBM IIB / ACE';
                 break;
             default:
                 sourceLogo = biztalkLogo;
@@ -2135,7 +2173,11 @@ export class SourceFlowVisualizer implements vscode.Disposable {
                         'Send Port':
                             'Exit point that delivers messages to external systems. Can be static (fixed destination) or dynamic (runtime routing).',
                     };
-        const explanationsJson = JSON.stringify(componentExplanations);
+        const explanationsJson = JSON.stringify(
+            sourcePlatform === 'iib'
+                ? SourceFlowVisualizer.IIB_COMPONENT_EXPLANATIONS
+                : componentExplanations
+        );
 
         const cachedBadge = isCached ? '<span class="badge badge-cached">Cached</span>' : '';
 
@@ -3494,7 +3536,7 @@ export class SourceFlowVisualizer implements vscode.Disposable {
         <button class="tab" onclick="showTab('dependencies')">Missing Dependencies ${depTabBadge}</button>
         <button class="tab" onclick="showTab('gaps')">Gap Analysis ${gapBadge}</button>
         <button class="tab" onclick="showTab('patterns')">Patterns ${patternBadge}</button>
-        <button class="tab" onclick="showTab('learn')">Learn ${sourcePlatform === 'tibco' ? 'TIBCO' : sourcePlatform === 'mulesoft' ? 'MuleSoft' : 'BizTalk'}</button>
+        <button class="tab" onclick="showTab('learn')">Learn ${SourceFlowVisualizer.getPlatformShortName(sourcePlatform)}</button>
     </div>
     
     <!-- Diagram Tab -->
@@ -3555,7 +3597,7 @@ export class SourceFlowVisualizer implements vscode.Disposable {
     <div id="tab-flow" class="tab-content">
         <h2 style="margin-bottom: 24px;">Step-by-Step Message Flow</h2>
         ${SourceFlowVisualizer.getMigrationBannerHtml(sourcePlatform)}
-        <p style="margin-bottom: 24px; opacity: 0.8;">Follow the journey of a message through the ${sourcePlatform === 'tibco' ? 'TIBCO' : sourcePlatform === 'mulesoft' ? 'MuleSoft' : 'BizTalk'} integration:</p>
+        <p style="margin-bottom: 24px; opacity: 0.8;">Follow the journey of a message through the ${SourceFlowVisualizer.getPlatformShortName(sourcePlatform)} integration:</p>
         <div class="flow-timeline" id="flowTimeline">
             <!-- Populated by JavaScript -->
         </div>
@@ -3591,7 +3633,7 @@ export class SourceFlowVisualizer implements vscode.Disposable {
     <!-- Patterns Tab -->
     <div id="tab-patterns" class="tab-content">
         <h2 style="margin-bottom: 8px;">Migration Patterns</h2>
-        <p style="margin-bottom: 24px; opacity: 0.8;">${sourcePlatform === 'tibco' ? 'TIBCO' : sourcePlatform === 'mulesoft' ? 'MuleSoft' : 'BizTalk'} integration patterns detected in this flow and how they translate to Azure Logic Apps Standard.</p>
+        <p style="margin-bottom: 24px; opacity: 0.8;">${SourceFlowVisualizer.getPlatformShortName(sourcePlatform)} integration patterns detected in this flow and how they translate to Azure Logic Apps Standard.</p>
         <div id="patternsContainer">
             <!-- Populated by JavaScript -->
         </div>
@@ -3699,7 +3741,110 @@ export class SourceFlowVisualizer implements vscode.Disposable {
             </div>
         </div>
         `
-                : `
+                : sourcePlatform === 'iib'
+                  ? `
+        <h2 style="margin-bottom: 24px;">Understanding IBM Integration Bus / App Connect Enterprise</h2>
+
+        <div class="education-section">
+            <h3>Message Flow Building Blocks</h3>
+
+            <div class="concept-card">
+                <div class="concept-title">
+                    <span class="concept-icon" style="background: #4CAF50;"></span>
+                    Input Nodes (Inbound)
+                </div>
+                <div class="concept-desc">
+                    Messages enter a <strong>message flow</strong> through input nodes such as MQ Input, HTTP Input,
+                    SOAP Input, File Input, JMS Input, or Timeout Notification. The node's message domain
+                    (XMLNSC, JSON, DFDL, BLOB) decides how the payload is parsed.
+                </div>
+            </div>
+
+            <div class="concept-card">
+                <div class="concept-title">
+                    <span class="concept-icon" style="background: #607D8B;"></span>
+                    Message Flows &amp; Subflows
+                </div>
+                <div class="concept-desc">
+                    A <strong>.msgflow</strong> is a graph of nodes wired terminal-to-terminal (out, failure, catch,
+                    true/false, match/default). <strong>.subflow</strong> files are reusable fragments; REST API operations
+                    and generated SOAP handlers are subflows too.
+                </div>
+            </div>
+
+            <div class="concept-card">
+                <div class="concept-title">
+                    <span class="concept-icon" style="background: #9C27B0;"></span>
+                    Transformation &amp; Routing
+                </div>
+                <div class="concept-desc">
+                    <strong>Compute</strong> nodes run ESQL modules, <strong>JavaCompute</strong> nodes run Java,
+                    <strong>Mapping</strong> nodes run graphical maps, and <strong>Route / Filter / RouteToLabel</strong>
+                    nodes choose the path. <strong>Aggregate</strong> and <strong>Collector</strong> nodes implement
+                    stateful fan-out/fan-in.
+                </div>
+            </div>
+
+            <div class="concept-card">
+                <div class="concept-title">
+                    <span class="concept-icon" style="background: #FF9800;"></span>
+                    Policies, UDPs &amp; BAR Overrides
+                </div>
+                <div class="concept-desc">
+                    Connection settings live in ACE <strong>policies</strong> (MQ endpoint, JDBC, TCP/IP, security profiles).
+                    ESQL <strong>EXTERNAL</strong> variables and promoted properties are overridden per environment in the
+                    <strong>BAR file</strong> — the deployed value is the contract.
+                </div>
+            </div>
+
+            <div class="concept-card">
+                <div class="concept-title">
+                    <span class="concept-icon" style="background: #2196F3;"></span>
+                    Applications, Libraries &amp; Integration Servers
+                </div>
+                <div class="concept-desc">
+                    Flows are packaged in applications, REST APIs, services, and (shared) libraries, built into BAR files,
+                    and deployed to integration servers / nodes with additional instances, transactions, and commit counts.
+                </div>
+            </div>
+        </div>
+
+        <div class="education-section">
+            <h3>Migration to Azure Logic Apps</h3>
+
+            <div class="concept-card">
+                <div class="concept-desc">
+                    When migrating to Azure Logic Apps Standard, each IIB/ACE component maps to an Azure equivalent:
+                    <ul style="margin-top: 12px;">
+                        <li><strong>Input nodes</strong> → Triggers (Request, IBM MQ built-in, Service Bus, File System/Blob/SFTP, Recurrence)</li>
+                        <li><strong>Message flows</strong> → Logic Apps Standard workflows (stateful when aggregating/correlating)</li>
+                        <li><strong>Subflows</strong> → Nested workflows (shared) or inline Scopes (single use)</li>
+                        <li><strong>Compute (ESQL) / JavaCompute</strong> → Workflow expressions, Liquid, or .NET local functions</li>
+                        <li><strong>Mapping / XSLTransform</strong> → Transform XML (XSLT in Artifacts/Maps) or Liquid</li>
+                        <li><strong>Route / Filter / RouteToLabel</strong> → Switch / Condition, or one workflow per operation behind API Management</li>
+                        <li><strong>TryCatch / failure terminals</strong> → Scopes with runAfter Failed / TimedOut</li>
+                        <li><strong>Policies &amp; BAR overrides</strong> → connections.json, parameters.json, app settings, Key Vault</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="education-section">
+            <h3>Official Documentation</h3>
+
+            <div class="concept-card">
+                <div class="concept-desc">
+                    For IBM App Connect Enterprise and Azure Logic Apps documentation, refer to the official resources:
+                    <ul style="margin-top: 12px;">
+                        <li><a href="https://www.ibm.com/docs/en/app-connect/12.0" style="color: var(--vscode-textLink-foreground);">IBM App Connect Enterprise 12 documentation</a></li>
+                        <li><a href="https://learn.microsoft.com/azure/logic-apps/connectors/built-in/reference/mq/" style="color: var(--vscode-textLink-foreground);">IBM MQ built-in connector for Azure Logic Apps</a></li>
+                        <li><a href="https://learn.microsoft.com/azure/logic-apps/create-run-custom-code-functions" style="color: var(--vscode-textLink-foreground);">.NET local functions in Logic Apps Standard</a></li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+        `
+                  : `
         <h2 style="margin-bottom: 24px;">Understanding BizTalk Architecture</h2>
         
         <div class="education-section">
@@ -3796,7 +3941,7 @@ export class SourceFlowVisualizer implements vscode.Disposable {
         const dependencyAnalysis = ${dependencyAnalysisJson};
         const gapAnalysis = ${gapAnalysisJson};
         const migrationPatterns = ${migrationPatternsJson};
-        const sourcePlatformName = '${sourcePlatform === 'tibco' ? 'TIBCO' : sourcePlatform === 'mulesoft' ? 'MuleSoft' : 'BizTalk'}';
+        const sourcePlatformName = '${SourceFlowVisualizer.getPlatformShortName(sourcePlatform)}';
         
         // ── Zoom State (per flow group) ──
         const ZOOM_STEP = 0.1;
@@ -4619,10 +4764,14 @@ export class SourceFlowVisualizer implements vscode.Disposable {
                         pattern: 'Message Transformation',
                         description: sourcePlatformName === 'TIBCO'
                             ? 'TIBCO uses XSLT transformations and mapping activities to convert messages between formats.'
+                            : sourcePlatformName === 'IIB'
+                            ? 'IIB/ACE transforms messages with ESQL Compute nodes, graphical maps (Mapping node), XSLTransform, and JavaCompute.'
                             : 'BizTalk maps use XSLT-based transformations with functoids for complex data mapping between schemas.',
                         complexity: 'medium',
                         biztalkApproach: sourcePlatformName === 'TIBCO'
                             ? 'TIBCO Mapper activities with XSLT, XPath expressions, and inline transformation logic.'
+                            : sourcePlatformName === 'IIB'
+                            ? 'ESQL modules over the message tree, MSL graphical maps, XSL stylesheets, and Java (MbMessage) code.'
                             : 'BizTalk Mapper with XSLT, custom functoids, inline scripts, and multi-input maps.',
                         logicAppsApproach: 'Logic Apps Data Mapper (XSLT-based), Liquid templates for JSON, or Azure Functions for complex transformations.',
                         components: mapComps
@@ -4646,10 +4795,14 @@ export class SourceFlowVisualizer implements vscode.Disposable {
                         pattern: 'Adapter-Based Connectivity',
                         description: sourcePlatformName === 'TIBCO'
                             ? 'TIBCO uses shared connections and transport resources (HTTP, JMS, File, FTP, etc.) for inbound and outbound connectivity.'
+                            : sourcePlatformName === 'IIB'
+                            ? 'IIB/ACE uses transport nodes (MQ, HTTP, SOAP, File, JMS, TCP/IP, Database) configured by node properties and ACE policies.'
                             : 'BizTalk uses adapters (FILE, HTTP, SQL, FTP, WCF, etc.) for inbound and outbound connectivity with transport-level configuration.',
                         complexity: 'low',
                         biztalkApproach: sourcePlatformName === 'TIBCO'
                             ? 'TIBCO shared connections and resources configured at the project or engine level for transport connectivity.'
+                            : sourcePlatformName === 'IIB'
+                            ? 'Input/output/request nodes with promoted properties, BAR overrides, and policy projects (MQEndpoint, JDBCProviders, TCPIP, SecurityProfiles).'
                             : 'Built-in and custom adapters with receive locations and send ports configured for specific transports and protocols.',
                         logicAppsApproach: 'Logic Apps Standard built-in connectors (HTTP, Service Bus, SQL, FTP, etc.) and managed connectors. Most common adapters have direct equivalents.',
                         components: compNames.filter(n => componentDetails.find(c => c.name === n && (c.type.toLowerCase().includes('port') || c.type.toLowerCase().includes('location') || c.type.toLowerCase().includes('connection'))))

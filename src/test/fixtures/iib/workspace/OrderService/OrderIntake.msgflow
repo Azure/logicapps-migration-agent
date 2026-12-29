@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ecore:EPackage xmi:version="2.0" xmlns:xmi="http://www.omg.org/XMI" xmlns:ComIbmCompute.msgnode="ComIbmCompute.msgnode" xmlns:ComIbmFilter.msgnode="ComIbmFilter.msgnode" xmlns:ComIbmMSLMapping.msgnode="ComIbmMSLMapping.msgnode" xmlns:ComIbmMQInput.msgnode="ComIbmMQInput.msgnode" xmlns:ComIbmMQOutput.msgnode="ComIbmMQOutput.msgnode" xmlns:AuditReject.subflow="AuditReject.subflow" xmlns:SharedErrorHandler.subflow="com/contoso/common/SharedErrorHandler.subflow" xmlns:ecore="http://www.eclipse.org/emf/2002/Ecore" xmlns:eflow="http://www.ibm.com/wbi/2005/eflow" xmlns:utility="http://www.ibm.com/wbi/2005/eflow_utility" nsURI="OrderIntake.msgflow" nsPrefix="OrderIntake.msgflow">
+  <eClassifiers xmi:type="eflow:FCMComposite" name="FCMComposite_1">
+    <eSuperTypes href="http://www.ibm.com/wbi/2005/eflow#//FCMBlock"/>
+    <eStructuralFeatures xmi:type="ecore:EAttribute" name="rejectQueue" defaultValueLiteral="ORDERS.REJECTED"/>
+    <translation xmi:type="utility:ConstantString" string="OrderIntake"/>
+    <composition>
+      <nodes xmi:type="ComIbmMQInput.msgnode:FCMComposite_1" xmi:id="OrdersIn" location="20,100" queueName="ORDERS.IN" messageDomainProperty="JSON" transactionMode="yes">
+        <translation xmi:type="utility:ConstantString" string="Orders In"/>
+      </nodes>
+      <nodes xmi:type="ComIbmCompute.msgnode:FCMComposite_1" xmi:id="Validate" location="140,100" computeExpression="esql://routine/com.contoso.orders#ValidateOrder.Main" dataSource="ORDERSDB">
+        <translation xmi:type="utility:ConstantString" string="Validate Order"/>
+      </nodes>
+      <nodes xmi:type="ComIbmFilter.msgnode:FCMComposite_1" xmi:id="IsPriority" location="260,100" filterExpression="esql://routine/com.contoso.orders#IsPriority.Main">
+        <translation xmi:type="utility:ConstantString" string="Is Priority"/>
+      </nodes>
+      <nodes xmi:type="ComIbmMSLMapping.msgnode:FCMComposite_1" xmi:id="ToShipment" location="380,60" mappingExpression="msl://{default}#OrderToShipment">
+        <translation xmi:type="utility:ConstantString" string="Order To Shipment"/>
+      </nodes>
+      <nodes xmi:type="ComIbmMQOutput.msgnode:FCMComposite_1" xmi:id="ShipmentsOut" location="500,60" queueName="SHIPMENTS.OUT">
+        <translation xmi:type="utility:ConstantString" string="Shipments Out"/>
+      </nodes>
+      <nodes xmi:type="AuditReject.subflow:FCMComposite_1" xmi:id="Reject" location="380,160">
+        <translation xmi:type="utility:ConstantString" string="Audit Reject"/>
+      </nodes>
+      <nodes xmi:type="SharedErrorHandler.subflow:FCMComposite_1" xmi:id="OnError" location="140,220">
+        <translation xmi:type="utility:ConstantString" string="Shared Error Handler"/>
+      </nodes>
+      <connections xmi:type="eflow:FCMConnection" xmi:id="C1" targetNode="Validate" sourceNode="OrdersIn" sourceTerminalName="OutTerminal.out" targetTerminalName="InTerminal.in"/>
+      <connections xmi:type="eflow:FCMConnection" xmi:id="C2" targetNode="IsPriority" sourceNode="Validate" sourceTerminalName="OutTerminal.out" targetTerminalName="InTerminal.in"/>
+      <connections xmi:type="eflow:FCMConnection" xmi:id="C3" targetNode="ToShipment" sourceNode="IsPriority" sourceTerminalName="OutTerminal.true" targetTerminalName="InTerminal.in"/>
+      <connections xmi:type="eflow:FCMConnection" xmi:id="C4" targetNode="ShipmentsOut" sourceNode="ToShipment" sourceTerminalName="OutTerminal.out" targetTerminalName="InTerminal.in"/>
+      <connections xmi:type="eflow:FCMConnection" xmi:id="C5" targetNode="Reject" sourceNode="IsPriority" sourceTerminalName="OutTerminal.false" targetTerminalName="InTerminal.Input"/>
+      <connections xmi:type="eflow:FCMConnection" xmi:id="C6" targetNode="OnError" sourceNode="OrdersIn" sourceTerminalName="OutTerminal.catch" targetTerminalName="InTerminal.Input"/>
+      <connections xmi:type="eflow:FCMConnection" xmi:id="C7" targetNode="Reject" sourceNode="Validate" sourceTerminalName="OutTerminal.failure" targetTerminalName="InTerminal.Input"/>
+    </composition>
+    <propertyOrganizer/>
+    <stickyBoard/>
+  </eClassifiers>
+</ecore:EPackage>

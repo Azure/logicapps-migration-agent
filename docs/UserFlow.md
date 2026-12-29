@@ -327,7 +327,7 @@ After installation and VS Code reload, the extension activates and shows:
 │  │  ┌─────────────────────────────────────────────────────────────────┐           │   │
 │  │  │  biztalk                                                      ▼ │           │   │
 │  │  └─────────────────────────────────────────────────────────────────┘           │   │
-│  │    Options: biztalk | mulesoft | boomi | ibm-iib | tibco | workato             │   │
+│  │    Options: biztalk | mulesoft | boomi | iib | tibco | workato                 │   │
 │  │                                                                                 │   │
 │  │  ───────────────────────────────────────────────────────────────────────────── │   │
 │  │                                                                                 │   │

@@ -134,7 +134,7 @@ The IR normalizes concepts across all supported platforms:
         "description": "Order processing integration flow",
 
         "source": {
-            "platform": "biztalk|mulesoft|boomi|ibm-iib|tibco|workato|informatica|camel",
+            "platform": "biztalk|mulesoft|boomi|iib|tibco|workato|informatica|camel",
             "platformVersion": "2020",
             "application": "OrderProcessing",
             "artifact": {
@@ -265,7 +265,7 @@ The IR normalizes concepts across all supported platforms:
                     "operation": "Listen"
                 },
 
-                "ibm-iib": {
+                "iib": {
                     "node": "HTTPInput",
                     "terminal": "out"
                 }
@@ -337,7 +337,7 @@ The IR normalizes concepts across all supported platforms:
                     "mapId": "map-001",
                     "profile": "OrderProfile"
                 },
-                "ibm-iib": {
+                "iib": {
                     "node": "Compute",
                     "esqlModule": "OrderTransform"
                 }
@@ -752,7 +752,7 @@ The IR normalizes concepts across all supported platforms:
                     "mulesoft": {
                         "processors": ["xml-module:validate-schema"]
                     },
-                    "ibm-iib": {
+                    "iib": {
                         "nodes": ["XMLParserNode", "ValidationNode"]
                     }
                 }

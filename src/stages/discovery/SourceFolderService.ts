@@ -57,6 +57,22 @@ const PLATFORM_FILE_PATTERNS: Record<
         { patterns: ['*.substvar'], confidence: 'medium' },
         { patterns: ['*.xsd', '*.wsdl', '*.xsl', '*.xslt'], confidence: 'low' },
     ],
+    iib: [
+        { patterns: ['*.msgflow', '*.subflow'], confidence: 'high' },
+        { patterns: ['*.esql'], confidence: 'high' },
+        {
+            patterns: [
+                'application.descriptor',
+                'library.descriptor',
+                'restapi.descriptor',
+                'service.descriptor',
+                'policy.descriptor',
+            ],
+            confidence: 'high',
+        },
+        { patterns: ['*.policyxml', 'server.conf.yaml'], confidence: 'medium' },
+        { patterns: ['*.bar'], confidence: 'medium' },
+    ],
     generic: [{ patterns: ['*.xml', '*.json'], confidence: 'low' }],
 };
 

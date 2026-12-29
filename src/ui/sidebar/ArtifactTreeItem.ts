@@ -28,6 +28,8 @@ export type ArtifactType =
     | 'subflow'
     | 'api'
     | 'connector'
+    | 'esql'
+    | 'policy'
     | 'unknown';
 
 /**
@@ -120,7 +122,7 @@ export const ARTIFACT_TYPE_INFO: Record<ArtifactType, ArtifactTypeInfo> = {
         pluralLabel: 'Flows',
         icon: 'git-branch',
         description: 'Integration flow definition',
-        platforms: ['mulesoft'],
+        platforms: ['mulesoft', 'iib'],
     },
     dataweave: {
         label: 'DataWeave',
@@ -134,7 +136,7 @@ export const ARTIFACT_TYPE_INFO: Record<ArtifactType, ArtifactTypeInfo> = {
         pluralLabel: 'Subflows',
         icon: 'symbol-method',
         description: 'Reusable subflow component',
-        platforms: ['mulesoft'],
+        platforms: ['mulesoft', 'iib'],
     },
     api: {
         label: 'API',
@@ -149,6 +151,20 @@ export const ARTIFACT_TYPE_INFO: Record<ArtifactType, ArtifactTypeInfo> = {
         icon: 'extensions',
         description: 'External system connector',
         platforms: ['mulesoft'],
+    },
+    esql: {
+        label: 'ESQL Module',
+        pluralLabel: 'ESQL Modules',
+        icon: 'symbol-function',
+        description: 'IBM IIB/ACE ESQL compute, filter, and database modules',
+        platforms: ['iib'],
+    },
+    policy: {
+        label: 'Policy',
+        pluralLabel: 'Policies',
+        icon: 'settings-gear',
+        description: 'IBM ACE policies and configurable services (connection settings)',
+        platforms: ['iib'],
     },
     unknown: {
         label: 'Other',

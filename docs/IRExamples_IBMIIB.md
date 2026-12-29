@@ -1,6 +1,16 @@
 # IR Example: IBM Integration Bus (IIB) / App Connect Enterprise
 
 > This document provides a complete IR (Intermediate Representation) example for migrating IBM IIB/ACE message flows to Azure Logic Apps Standard.
+>
+> **Status:** IBM IIB/ACE is a built-in platform (`iib`). The built-in parsers (`src/parsers/iib/`) emit
+> one IR document per `.msgflow`, `.subflow`, `.esql`, `.map`, `.policyxml`, and project descriptor. Message
+> flows carry the node graph under `extensions.iib` (`nodes`, `wires`, `esqlRoutines`, `subflowReferences`,
+> `mapReferences`, `unresolved*`, `unreachableNodes`). An IIB node runs when a message arrives on **any**
+> incoming wire, while `runAfter` means **all** listed predecessors. So each action keeps one primary predecessor
+> in `runAfter`. Other wires go to `sourceMapping.iib.alternatePredecessors` (`joinMode: "any"`).
+> Filter/Route terminals fill `branches` / `cases` (action IDs). Input-node catch/failure/timeout wiring becomes
+> `errorHandling.handlers` (Try/Catch scopes). The example below is an illustrative, hand-written IR for
+> contributors.
 
 ## Source Overview
 
@@ -24,9 +34,9 @@
 
 | Gap | Severity | Resolution |
 |-----|----------|------------|
-| ESQL Compute Nodes | High | Azure Functions |
-| IBM MQ | Medium | Service Bus / MQ Connector |
-| Aggregation Pattern | High | Durable Functions |
+| ESQL Compute Nodes | High | Workflow expressions, or .NET local functions for complex ESQL |
+| IBM MQ | Medium | IBM MQ built-in connector (Service Bus if MQ is retired) |
+| Aggregation Pattern | High | Stateful workflow (Parallel branches / correlated receive) |
 | Message Models | Medium | XSD Conversion |
 
 ---
@@ -45,7 +55,7 @@
     "name": "OrderProcessingFlow",
     "description": "Order processing message flow from IBM IIB",
     "source": {
-      "platform": "ibm-iib",
+      "platform": "iib",
       "platformVersion": "10.0.0.24",
       "application": "OrderApplication",
       "artifact": {
@@ -75,7 +85,7 @@
         "queueName": "ORDER.IN.QUEUE"
       },
       "sourceMapping": {
-        "ibm-iib": {
+        "iib": {
           "node": "MQInput",
           "nodeName": "Order_MQ_Input",
           "queueManager": "QM_ORDER",
@@ -101,7 +111,7 @@
         "relativePath": "/orders"
       },
       "sourceMapping": {
-        "ibm-iib": {
+        "iib": {
           "node": "HTTPInput",
           "nodeName": "Order_HTTP_Input",
           "urlSpecifier": "/orders",
@@ -124,7 +134,7 @@
         "computeNode": "Transform_ESQL"
       },
       "sourceMapping": {
-        "ibm-iib": {
+        "iib": {
           "node": "Compute",
           "nodeName": "Transform_Order_Compute",
           "esqlModule": "OrderTransform",
@@ -154,7 +164,7 @@
         "INTERNATIONAL": { "actions": ["action-intl-flow"] }
       },
       "sourceMapping": {
-        "ibm-iib": {
+        "iib": {
           "node": "RouteToLabel",
           "nodeName": "Order_Router",
           "routingExpression": "$Root/XMLNSC/Order/OrderType",
@@ -175,7 +185,7 @@
         }
       },
       "sourceMapping": {
-        "ibm-iib": {
+        "iib": {
           "node": "Filter",
           "nodeName": "ValidOrderFilter",
           "filterExpression": "$Root/XMLNSC/Order/Status = 'VALID'",
@@ -196,7 +206,7 @@
         "operation": "aggregate"
       },
       "sourceMapping": {
-        "ibm-iib": {
+        "iib": {
           "node": "AggregateReply",
           "nodeName": "Response_Aggregator",
           "aggregateMode": "all",
@@ -220,7 +230,7 @@
         "sql": "INSERT INTO ORDERS VALUES(?, ?, ?)"
       },
       "sourceMapping": {
-        "ibm-iib": {
+        "iib": {
           "node": "DatabaseRoute",
           "nodeName": "OrderDB_Insert",
           "dataSource": "ORDERDB",
@@ -239,7 +249,7 @@
         "isAsync": false
       },
       "sourceMapping": {
-        "ibm-iib": {
+        "iib": {
           "node": "SubFlowCall",
           "nodeName": "Call_Validation",
           "subflowName": "ValidationSubFlow",
@@ -257,7 +267,7 @@
         "operation": "send"
       },
       "sourceMapping": {
-        "ibm-iib": {
+        "iib": {
           "node": "MQOutput",
           "nodeName": "Order_MQ_Output",
           "queueManager": "QM_ORDER",
@@ -278,7 +288,7 @@
         "migrationNote": "IBM MQ → Azure Service Bus"
       },
       "sourceMapping": {
-        "ibm-iib": {
+        "iib": {
           "type": "MQ",
           "queueManager": "QM_ORDER",
           "host": "mq.contoso.com",
@@ -298,7 +308,7 @@
       "type": "database",
       "category": "database",
       "sourceMapping": {
-        "ibm-iib": {
+        "iib": {
           "dataSource": "ORDERDB",
           "type": "DB2",
           "database": "ORDERDB",
@@ -319,7 +329,7 @@
       "name": "OrderMessageModel",
       "type": "xml-schema",
       "sourceMapping": {
-        "ibm-iib": {
+        "iib": {
           "type": "message-model",
           "library": "OrderLib",
           "messageSet": "OrderMessageSet",
@@ -335,7 +345,7 @@
       "name": "OrderTransform",
       "type": "esql",
       "sourceMapping": {
-        "ibm-iib": {
+        "iib": {
           "module": "OrderTransform",
           "language": "ESQL",
           "lineCount": 150,
@@ -361,7 +371,7 @@
         "name": "Error_Handler",
         "type": "catch",
         "sourceMapping": {
-          "ibm-iib": {
+          "iib": {
             "terminal": "Catch",
             "connectedNode": "Error_Handler_Compute",
             "errorCode": "*"
@@ -373,7 +383,7 @@
         "name": "Failure_Handler",
         "type": "catch",
         "sourceMapping": {
-          "ibm-iib": {
+          "iib": {
             "terminal": "Failure",
             "connectedNode": "Failure_Queue_Output"
           }
@@ -423,7 +433,7 @@
   ],
 
   "extensions": {
-    "ibm-iib": {
+    "iib": {
       "integrationServer": "IS_ORDER",
       "integrationNode": "NODE_PROD",
       "executionGroups": ["EG_ORDER"],
@@ -447,16 +457,19 @@
 
 | IIB Node | Logic Apps Action | Notes |
 |----------|-------------------|-------|
-| MQInput | Service Bus Trigger | Queue migration required |
-| MQOutput | Service Bus - Send | Queue migration required |
-| HTTPInput | HTTP Trigger | Direct mapping |
+| MQInput | IBM MQ built-in trigger | Service Bus only if MQ is being retired (architecture decision) |
+| MQOutput | IBM MQ built-in - Send message | Service Bus - Send if re-platforming |
+| HTTPInput | HTTP Request trigger | One method + relativePath per workflow |
 | HTTPReply | Response | Direct mapping |
-| Compute | Azure Function | ESQL conversion required |
+| Compute | Expressions / .NET local function | ESQL conversion required |
 | Filter | Condition | Expression conversion |
-| RouteToLabel | Switch | Direct mapping |
-| DatabaseRoute | SQL Connector | Direct mapping |
-| SubFlowCall | Call Workflow | Direct mapping |
-| AggregateReply | Durable Functions | Pattern redesign |
+| RouteToLabel | Switch / one workflow per operation | Per-operation workflows behind APIM for HTTP method/path routing |
+| DatabaseRoute | SQL / DB2 / JDBC built-in + Switch | Engine resolved from the ODBC DSN |
+| Subflow | Workflow (nested) / inline Scope | Direct mapping |
+| AggregateReply | Stateful workflow (Parallel branches or correlated receive loop) | Pattern redesign |
+
+> The complete node catalog used by the built-in parser and the agent skills is in
+> `src/parsers/iib/IIBNodeCatalog.ts` and `resources/skills/source-to-logic-apps-mapping/iib/SKILL.md`.
 
 ### ESQL → Logic Apps / Azure Functions
 
