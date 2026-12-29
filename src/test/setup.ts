@@ -38,14 +38,40 @@ export const testHost = {
     flowGroups: undefined as FlowGroupsResult | undefined,
     analyzedFlowIds: new Set<string>(),
     logs: [] as { level: string; message: string }[],
+    tools: new Map<string, vscode.LanguageModelTool<unknown>>(),
 };
 
 mock('vscode', {
     EventEmitter: TestEventEmitter,
+    LanguageModelTextPart: class {
+        constructor(public readonly value: string) {}
+    },
+    LanguageModelToolResult: class {
+        constructor(public readonly content: unknown[]) {}
+    },
+    Uri: {
+        joinPath: (uri: { fsPath: string }, ...segments: string[]) => ({
+            fsPath: path.join(uri.fsPath, ...segments),
+        }),
+    },
+    extensions: {
+        getExtension: () => ({
+            extensionUri: { fsPath: path.resolve(__dirname, '..', '..') },
+        }),
+    },
+    lm: {
+        registerTool: (name: string, tool: vscode.LanguageModelTool<unknown>) => {
+            testHost.tools.set(name, tool);
+            return { dispose: () => testHost.tools.delete(name) };
+        },
+    },
     workspace: {
         get workspaceFolders() {
             return testHost.workspaceFolders;
         },
+        getConfiguration: () => ({
+            get: (_key: string, defaultValue?: unknown) => defaultValue,
+        }),
     },
 });
 
@@ -62,6 +88,7 @@ mock(path.resolve(__dirname, '../services/TelemetryService.js'), {
             sendLog: (level: string, message: string) => {
                 testHost.logs.push({ level, message });
             },
+            logStep: () => undefined,
         }),
     },
 });

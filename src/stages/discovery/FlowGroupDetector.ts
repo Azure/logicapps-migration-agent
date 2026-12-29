@@ -1,12 +1,13 @@
 /**
  * Flow Group Detector
  *
- * Groups discovered artifacts into logical flows without Copilot:
- * - orchestrations / flows / processes linked by call chains form one flow;
+ * Groups discovered BizTalk artifacts into logical flows without Copilot:
+ * - orchestrations linked by call chains form one flow;
  * - maps, schemas, pipelines, ports, projects and code attach to the flows that use them;
  * - artifacts used by several flows are marked shared instead of forcing those flows to merge.
  *
- * The same inventory always produces the same groups, IDs and names.
+ * The same inventory always produces the same groups, IDs and names. MuleSoft and TIBCO
+ * sources are grouped by Copilot.
  *
  * @module stages/discovery/FlowGroupDetector
  */
@@ -20,10 +21,11 @@ import type {
     FlowGroupsResult,
     MissingProjectReference,
 } from '../../services/LLMFlowGenerator';
+import { isBizTalkPlatform } from '../../types/platforms';
 
 type JsonObject = Record<string, unknown>;
 
-const ROOT_TYPES: ReadonlySet<string> = new Set(['orchestration', 'flow', 'process', 'workflow']);
+const ROOT_TYPES: ReadonlySet<string> = new Set(['orchestration']);
 const MAP_TYPES: ReadonlySet<string> = new Set(['map']);
 const SCHEMA_TYPES: ReadonlySet<string> = new Set(['schema']);
 const PIPELINE_TYPES: ReadonlySet<string> = new Set(['pipeline']);
@@ -43,15 +45,12 @@ export const BLOCKING_CONNECTION_TYPES: ReadonlySet<string> = new Set([
 
 export type FlowGroupingMode = 'deterministic' | 'copilot';
 
-/** Resolve the `discovery.groupingMode` setting; `auto` groups BizTalk deterministically. */
+/** Resolve the `discovery.groupingMode` setting, which applies to BizTalk sources only. */
 export function resolveGroupingMode(
     setting: unknown,
     platform: string | undefined
 ): FlowGroupingMode {
-    if (setting === 'deterministic' || setting === 'copilot') {
-        return setting;
-    }
-    return (platform || 'biztalk').toLowerCase() === 'biztalk' ? 'deterministic' : 'copilot';
+    return isBizTalkPlatform(platform) && setting !== 'copilot' ? 'deterministic' : 'copilot';
 }
 
 // =============================================================================
@@ -92,18 +91,20 @@ function byName(a: string, b: string): number {
 export function simpleName(reference: string): string {
     const typeName = reference.split(',')[0].split('+')[0].trim();
     const fileName = typeName.split(/[\\/]/).pop() ?? typeName;
-    const withoutExtension = fileName.replace(
-        /\.(xsd|btm|odx|btp|xslt?|dwl|bwp|process|xml|cs|btproj|csproj)$/i,
-        ''
-    );
+    // Only extensions of referenced files: `Contoso.Orchestrations.Process` is a type name
+    const withoutExtension = fileName.replace(/\.(xsd|btm|odx|btp|xslt?)$/i, '');
     const segments = withoutExtension.split('.');
     return (segments[segments.length - 1] ?? '').trim().toLowerCase();
 }
 
+/** BizTalk files record Windows separators; use the separators of this OS. */
+function nativePath(filePath: string): string {
+    return filePath.replace(/[\\/]+/g, path.sep);
+}
+
 function normalizePath(filePath: string): string {
-    // BizTalk projects record Windows separators; normalize them on every OS
     return path
-        .resolve(filePath.replace(/[\\/]+/g, path.sep))
+        .resolve(nativePath(filePath))
         .replace(/[\\/]+$/, '')
         .toLowerCase();
 }
@@ -143,7 +144,8 @@ export function humanizeName(name: string): string {
         .split(/[\s_-]+/)
         .filter(Boolean);
     const meaningful = words.filter((word) => !/^(orch|orchestration|odx)$/i.test(word));
-    return (meaningful.length > 0 ? meaningful : words)
+    // "Orchestration_1" keeps its full name: "1" would say nothing
+    return (meaningful.some((word) => /\D/.test(word)) ? meaningful : words)
         .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
         .join(' ');
 }
@@ -179,10 +181,24 @@ function visitObjects(value: unknown, visit: (node: JsonObject) => void, depth =
 
 class ArtifactIndex {
     private readonly entries = new Map<string, ParsedArtifact[]>();
+    private readonly byPath = new Map<string, ParsedArtifact>();
+    private readonly byTypeName = new Map<string, ParsedArtifact[]>();
 
     constructor(artifacts: readonly ParsedArtifact[]) {
+        const projectTypeNames = new Map<string, string>();
+        for (const artifact of artifacts) {
+            for (const item of objectsOf(biztalkExtension(artifact).itemTypeNames)) {
+                const itemPath = asString(item.path);
+                const typeName = asString(item.typeName);
+                if (itemPath && typeName) {
+                    projectTypeNames.set(normalizePath(itemPath), typeName);
+                }
+            }
+        }
         for (const artifact of artifacts) {
             const names = new Set<string>([simpleName(artifact.name)]);
+            const filePath = normalizePath(artifactPath(artifact));
+            this.byPath.set(filePath, artifact);
             for (const schema of artifact.ir?.schemas ?? []) {
                 if (schema.name) {
                     names.add(simpleName(schema.name));
@@ -193,9 +209,15 @@ class ArtifactIndex {
                     names.add(simpleName(map.name));
                 }
             }
-            const orchestrationName = asString(biztalkExtension(artifact).orchestrationName);
-            if (orchestrationName) {
-                names.add(simpleName(orchestrationName));
+            const extension = biztalkExtension(artifact);
+            const orchestrationName = asString(extension.orchestrationName);
+            const typeName = orchestrationName
+                ? [asString(extension.namespace), orchestrationName].filter(Boolean).join('.')
+                : projectTypeNames.get(filePath);
+            if (typeName) {
+                names.add(simpleName(typeName));
+                const key = typeName.toLowerCase();
+                this.byTypeName.set(key, [...(this.byTypeName.get(key) ?? []), artifact]);
             }
             for (const name of names) {
                 if (name) {
@@ -207,11 +229,33 @@ class ArtifactIndex {
         }
     }
 
-    find(reference: string, types: ReadonlySet<string>): ParsedArtifact[] {
-        const candidates = (this.entries.get(simpleName(reference)) ?? []).filter((artifact) =>
-            types.has(artifact.type)
+    /**
+     * Artifacts that a reference in `from` names: the exact file when it is a path, the exact
+     * .NET type when a project or orchestration declares it, otherwise by simple name. When
+     * applications or versions side by side use the same name, the closest folder wins.
+     */
+    find(reference: string, types: ReadonlySet<string>, from: ParsedArtifact): ParsedArtifact[] {
+        const file = this.byPath.get(
+            normalizePath(path.join(path.dirname(artifactPath(from)), nativePath(reference)))
         );
-        return this.disambiguate(reference, candidates);
+        if (file && types.has(file.type)) {
+            return [file];
+        }
+        const ofType = (artifacts: readonly ParsedArtifact[] = []) =>
+            artifacts.filter((artifact) => types.has(artifact.type));
+        const typeName = reference.split(',')[0].split('+')[0].trim().toLowerCase();
+        const exact = ofType(this.byTypeName.get(typeName));
+        const candidates =
+            exact.length > 0
+                ? exact
+                : this.disambiguate(reference, ofType(this.entries.get(simpleName(reference))));
+        const distance = (candidate: ParsedArtifact) =>
+            path
+                .relative(path.dirname(artifactPath(from)), artifactPath(candidate))
+                .split(path.sep)
+                .filter((segment) => segment === '..').length;
+        const closest = Math.min(...candidates.map(distance));
+        return candidates.filter((candidate) => distance(candidate) === closest);
     }
 
     /** Prefer candidates whose folders match the namespace of a qualified reference. */
@@ -349,6 +393,56 @@ function readBinding(artifact: ParsedArtifact): BindingModel {
     return { artifact, receivePorts, sendPorts, sendGroups, orchestrationBindings };
 }
 
+/**
+ * Orchestrations and maps an orchestration uses. The parser lists them at any nesting level; the
+ * actions cover inventories saved by earlier versions.
+ */
+export function orchestrationReferences(orchestration: ParsedArtifact): {
+    calls: string[];
+    maps: string[];
+} {
+    const extension = biztalkExtension(orchestration);
+    const calls = new Set(asStringArray(extension.calledOrchestrations));
+    const maps = new Set(asStringArray(extension.usedMaps));
+    const add = (target: Set<string>, value: unknown) => {
+        const reference = asString(value);
+        if (reference) {
+            target.add(reference);
+        }
+    };
+    visitObjects(orchestration.ir?.actions, (node) => {
+        add(calls, node.calledOrchestration);
+        add(calls, node.startedOrchestration);
+        if (node.type === 'call-workflow') {
+            add(calls, asObject(node.config)?.workflowName);
+        }
+        add(maps, node.mapReference);
+        add(maps, node.mapTypeName);
+    });
+    return { calls: [...calls], maps: [...maps] };
+}
+
+/** Schemas a pipeline names in its component settings (`DocumentSpecNames`, `EnvelopeSpecName`…). */
+function pipelineSchemaReferences(pipeline: ParsedArtifact): string[] {
+    const references: string[] = [];
+    visitObjects(pipeline.ir?.messageProcessing, (node) => {
+        for (const [name, value] of Object.entries(node)) {
+            if (/SpecNames?$/i.test(name)) {
+                references.push(...asStringArray((asString(value) ?? '').split('|')));
+            }
+        }
+    });
+    return references;
+}
+
+/** Schemas a schema imports, includes or promotes properties to. */
+function importedSchemaReferences(schema: ParsedArtifact): string[] {
+    return objectsOf(schema.ir?.schemas).flatMap((entry) => [
+        ...asStringArray(entry.imports),
+        ...asStringArray(asObject(asObject(entry.sourceMapping)?.biztalk)?.propertySchemas),
+    ]);
+}
+
 /** Receive ports a BizTalk subscription filter routes from (`BTS.ReceivePortName == X`). */
 export function subscribedReceivePorts(filter: string): string[] {
     const ports = new Set<string>();
@@ -439,7 +533,20 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
     const sorted = [...artifacts].sort((a, b) => byName(a.id, b.id));
     const byId = new Map(sorted.map((artifact) => [artifact.id, artifact]));
     const index = new ArtifactIndex(sorted);
-    const roots = sorted.filter((artifact) => ROOT_TYPES.has(artifact.type));
+    const orchestrations = sorted.filter((artifact) => ROOT_TYPES.has(artifact.type));
+    // Files that only declare types, such as generated service contracts, are not flows
+    const roots = orchestrations.filter(
+        (artifact) => biztalkExtension(artifact).hasShapes !== false
+    );
+    const multiPartTypes = new Map<string, string[]>();
+    for (const artifact of orchestrations) {
+        for (const type of objectsOf(biztalkExtension(artifact).multiPartTypes)) {
+            const name = asString(type.name);
+            if (name) {
+                multiPartTypes.set(name.toLowerCase(), asStringArray(type.partTypes));
+            }
+        }
+    }
 
     // ── Call chains: union roots that call or start each other (exact names only) ──
     const parent = new Map(roots.map((root) => [root.id, root.id]));
@@ -474,50 +581,35 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
     const calledRoots = new Set<string>();
 
     for (const root of roots) {
-        const callTargets = new Set<string>();
-        const mapReferences = new Set<string>();
-        visitObjects(root.ir?.actions, (node) => {
-            const shapeType = asString(node.shapeType);
-            if (shapeType === 'CallOrchestration' && asString(node.calledOrchestration)) {
-                callTargets.add(asString(node.calledOrchestration) as string);
-            }
-            if (shapeType === 'StartOrchestration' && asString(node.startedOrchestration)) {
-                callTargets.add(asString(node.startedOrchestration) as string);
-            }
-            if (node.type === 'call-workflow') {
-                const workflowName = asString(asObject(node.config)?.workflowName);
-                if (workflowName) {
-                    callTargets.add(workflowName);
-                }
-            }
-            for (const reference of [asString(node.mapReference), asString(node.mapTypeName)]) {
-                if (reference) {
-                    mapReferences.add(reference);
-                }
-            }
-        });
-        for (const target of callTargets) {
-            for (const callee of index.find(target, ROOT_TYPES)) {
-                if (callee.id !== root.id) {
+        const { calls, maps } = orchestrationReferences(root);
+        for (const target of calls) {
+            for (const callee of index.find(target, ROOT_TYPES, root)) {
+                if (callee.id !== root.id && parent.has(callee.id)) {
                     union(root.id, callee.id);
                     calledRoots.add(callee.id);
                 }
             }
         }
-        for (const reference of mapReferences) {
-            for (const map of index.find(reference, MAP_TYPES)) {
+        for (const reference of maps) {
+            for (const map of index.find(reference, MAP_TYPES, root)) {
                 addUse(root.id, map.id);
             }
         }
         for (const messageType of asStringArray(biztalkExtension(root).messageTypes)) {
-            for (const schema of index.find(messageType, SCHEMA_TYPES)) {
+            // A multi-part message refers to its schemas through its parts
+            const types = multiPartTypes.get(messageType.toLowerCase()) ?? [messageType];
+            for (const schema of types.flatMap((type) => index.find(type, SCHEMA_TYPES, root))) {
                 addUse(root.id, schema.id);
             }
         }
     }
 
-    // ── Maps use their source and target schemas ──
+    // ── Maps, pipelines and schemas use schemas ──
     for (const artifact of sorted) {
+        const schemaReferences = [
+            ...(artifact.type === 'pipeline' ? pipelineSchemaReferences(artifact) : []),
+            ...(artifact.type === 'schema' ? importedSchemaReferences(artifact) : []),
+        ];
         for (const map of artifact.ir?.maps ?? []) {
             const btm = map as unknown as JsonObject;
             const references = [
@@ -525,11 +617,12 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
                 asString(btm.targetSchema),
                 asString(map.source?.schemaRef),
                 asString(map.target?.schemaRef),
-            ].filter((reference): reference is string => reference !== undefined);
-            for (const reference of references) {
-                for (const schema of index.find(reference, SCHEMA_TYPES)) {
-                    addUse(artifact.id, schema.id);
-                }
+            ];
+            schemaReferences.push(...asStringArray(references));
+        }
+        for (const reference of schemaReferences) {
+            for (const schema of index.find(reference, SCHEMA_TYPES, artifact)) {
+                addUse(artifact.id, schema.id);
             }
         }
     }
@@ -556,17 +649,6 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
         .map((artifact) => readBinding(artifact));
     const attributedReceivePorts = new Set<string>();
     const attributedSendPorts = new Set<string>();
-    const findRootForBinding = (orchestrationName: string): ParsedArtifact | undefined => {
-        const qualified = orchestrationName.toLowerCase();
-        const exact = roots.find((root) => {
-            const extension = biztalkExtension(root);
-            const namespace = asString(extension.namespace);
-            const name = asString(extension.orchestrationName) ?? root.name;
-            return namespace ? `${namespace}.${name}`.toLowerCase() === qualified : false;
-        });
-        return exact ?? index.find(orchestrationName, ROOT_TYPES)[0];
-    };
-
     const attributePort = (cluster: Cluster, binding: BindingModel, portName: string) => {
         cluster.bindings.add(binding.artifact.id);
         const receive = binding.receivePorts.get(portName);
@@ -577,10 +659,14 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
                 cluster.receiveLocations.set(location.name, location.adapter);
             }
             for (const pipeline of receive.pipelines) {
-                index.find(pipeline, PIPELINE_TYPES).forEach((a) => cluster.seeds.add(a.id));
+                index
+                    .find(pipeline, PIPELINE_TYPES, binding.artifact)
+                    .forEach((a) => cluster.seeds.add(a.id));
             }
             for (const map of receive.maps) {
-                index.find(map, MAP_TYPES).forEach((a) => cluster.seeds.add(a.id));
+                index
+                    .find(map, MAP_TYPES, binding.artifact)
+                    .forEach((a) => cluster.seeds.add(a.id));
             }
             return;
         }
@@ -589,10 +675,14 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
             cluster.sendPorts.set(send.port, send.adapter);
             attributedSendPorts.add(`${binding.artifact.id}:${send.port}`);
             for (const pipeline of send.pipelines) {
-                index.find(pipeline, PIPELINE_TYPES).forEach((a) => cluster.seeds.add(a.id));
+                index
+                    .find(pipeline, PIPELINE_TYPES, binding.artifact)
+                    .forEach((a) => cluster.seeds.add(a.id));
             }
             for (const map of send.maps) {
-                index.find(map, MAP_TYPES).forEach((a) => cluster.seeds.add(a.id));
+                index
+                    .find(map, MAP_TYPES, binding.artifact)
+                    .forEach((a) => cluster.seeds.add(a.id));
             }
             return;
         }
@@ -622,8 +712,12 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
 
     for (const binding of bindings) {
         for (const orchestrationBinding of binding.orchestrationBindings) {
-            const root = findRootForBinding(orchestrationBinding.orchestrationName);
-            const cluster = root ? clusterOfRoot(root.id) : undefined;
+            const [root] = index.find(
+                orchestrationBinding.orchestrationName,
+                ROOT_TYPES,
+                binding.artifact
+            );
+            const cluster = root && parent.has(root.id) ? clusterOfRoot(root.id) : undefined;
             if (!cluster) {
                 continue;
             }
@@ -778,7 +872,7 @@ function buildGroups(
         const entryRoots = roots.filter((root) => !calledRoots.has(root.id));
         const primary = entryRoots[0] ?? roots[0];
         const baseName = primary ? primary.name : (cluster.routePort ?? 'flow');
-        // Stable identity: the entry orchestration/flow, or the route's binding and port
+        // Stable identity: the entry orchestration, or the route's binding and port
         const identity = primary ? primary.id : cluster.key;
         return { cluster, roots, primary, baseName, identity };
     });
@@ -818,15 +912,7 @@ function buildGroups(
             adapter ? `${name} (${adapter})` : name;
         const parts: string[] = [];
         if (roots.length > 0) {
-            const label =
-                primary?.type === 'orchestration'
-                    ? 'Orchestrations'
-                    : primary?.type === 'process'
-                      ? 'Processes'
-                      : primary?.type === 'workflow'
-                        ? 'Workflows'
-                        : 'Flows';
-            parts.push(`${label}: ${listNames(roots.map((root) => root.name))}.`);
+            parts.push(`Orchestrations: ${listNames(roots.map((root) => root.name))}.`);
         } else {
             parts.push(
                 `Messaging route without an orchestration (receive port ${cluster.routePort}).`
@@ -852,10 +938,7 @@ function buildGroups(
         } else if (cluster.routePort) {
             entryPoint = { type: 'receive-port', name: cluster.routePort };
         } else if (primary) {
-            entryPoint = {
-                type: primary.type === 'orchestration' ? 'orchestration' : 'flow',
-                name: primary.name,
-            };
+            entryPoint = { type: 'orchestration', name: primary.name };
         }
 
         const group: FlowGroup = {
@@ -901,7 +984,7 @@ function explain(details: {
 }): string {
     const sentences = [
         `Grouped ${details.artifactCount} artifacts deterministically into ${details.groups.length} flow(s): ` +
-            `${details.groups.length - details.routes} built from ${details.rootCount} orchestration(s)/flow(s) ` +
+            `${details.groups.length - details.routes} built from ${details.rootCount} orchestration(s) ` +
             `joined only by Call/Start Orchestration chains, and ${details.routes} messaging-only route(s).`,
         `Maps, schemas, pipelines, ports and projects belong to the flows that reference them; ` +
             `${details.sharedCount} artifact(s) used by several flows are shared and listed in each of them.`,
@@ -1012,7 +1095,7 @@ export function compareInventoryWithGroups(
 
 /**
  * Keep only the endpoints of an artifact that belong to a flow. Without endpoint names
- * (non-BizTalk platforms or legacy groups) every endpoint is kept.
+ * (groups stored by older versions) every endpoint is kept.
  */
 export function scopeEndpointsToFlow<R, S>(
     receive: readonly R[],

@@ -1,6 +1,8 @@
 import * as assert from 'assert/strict';
+import * as fs from 'fs';
 import * as path from 'path';
 import { createWorkspace, disposeWorkspace, discoverSample } from '../helpers/biztalk';
+import { ArtifactScanner } from '../../stages/discovery/ArtifactScanner';
 import { InventoryService } from '../../stages/discovery/InventoryService';
 import {
     compareInventoryWithGroups,
@@ -404,6 +406,51 @@ describe('Deterministic flow group detection', () => {
             [['orch-order', 'orch-order-status'], ['orch-order-audit']]
         );
     });
+
+    it('follows calls to an orchestration whose name looks like a file extension', () => {
+        const result = detectFlowGroups([
+            artifact('orch-receive', 'Receive', 'orchestration', 'Orch/Receive.odx', {
+                actions: [
+                    {
+                        type: 'call-workflow',
+                        sourceMapping: {
+                            biztalk: {
+                                shapeType: 'CallOrchestration',
+                                calledOrchestration: 'Contoso.Orchestrations.Process',
+                            },
+                        },
+                    },
+                ],
+            }),
+            artifact('orch-process', 'Process', 'orchestration', 'Orch/Process.odx'),
+        ]);
+        assert.deepEqual(
+            result.groups.map((group) => [group.id, group.artifactIds]),
+            [['flow-receive', ['orch-process', 'orch-receive']]]
+        );
+    });
+
+    it('keeps the loose flow-ref matching of other platforms', () => {
+        const callEdges = (platform: 'biztalk' | 'mulesoft') => {
+            const flow = (id: string, name: string, calls?: string): ParsedArtifact => ({
+                ...artifact(id, name, 'flow', `${name}.xml`),
+                ir: {
+                    ...createEmptyIRDocument(id, name, platform),
+                    actions: calls
+                        ? [{ type: 'call-workflow', config: { workflowName: calls } }]
+                        : [],
+                } as unknown as IRDocument,
+            });
+            return LLMFlowGenerator.getInstance()
+                .buildArtifactConnectionGraph([
+                    flow('f1', 'main-flow', 'order-sub-flow'),
+                    flow('f2', 'order-sub-flow-v2'),
+                ])
+                .connections.map((c) => c.type);
+        };
+        assert.deepEqual(callEdges('mulesoft'), ['call-workflow']);
+        assert.deepEqual(callEdges('biztalk'), []);
+    });
 });
 
 describe('Deterministic flow grouping of the BizTalk sample', () => {
@@ -449,6 +496,199 @@ describe('Deterministic flow grouping of the BizTalk sample', () => {
                 missing.referencedBy,
             ]),
             [['Schemas', ['Maps', 'Orchestrations']]]
+        );
+    });
+});
+
+describe('Deterministic flow grouping of BizTalk source files', () => {
+    let workspace: string;
+
+    beforeEach(() => {
+        workspace = createWorkspace();
+    });
+    afterEach(() => disposeWorkspace(workspace));
+
+    /** A designer element with its properties and nested elements, as stored in `.odx` files. */
+    const shape = (type: string, properties: Record<string, string>, ...children: string[]) =>
+        `<om:Element Type="${type}">${Object.entries(properties)
+            .map(([name, value]) => `<om:Property Name="${name}" Value="${value}" />`)
+            .join('')}${children.join('')}</om:Element>`;
+    const message = (type: string) =>
+        shape('MessageDeclaration', { Type: type, Name: 'Message_1' });
+    const call = (orchestration: string) =>
+        shape('Call', { Invokee: orchestration, Name: 'Call_1' });
+    const transform = (map: string) =>
+        shape('Construct', { Name: 'Construct_1' }, shape('Transform', { ClassName: map }));
+    const odx = (
+        namespace: string,
+        name: string,
+        content: { declares?: string; messages?: string; body?: string }
+    ) =>
+        '#if __DESIGNER_DATA\r\n#error Do not define __DESIGNER_DATA.\r\n' +
+        '<?xml version="1.0" encoding="utf-8" standalone="yes"?>\r\n' +
+        '<om:MetaModel xmlns:om="http://schemas.microsoft.com/BizTalk/2003/DesignerData">' +
+        shape(
+            'Module',
+            { Name: namespace },
+            content.declares ?? '',
+            shape(
+                'ServiceDeclaration',
+                { Name: name },
+                content.messages ?? '',
+                shape('ServiceBody', { Signal: 'False' }, content.body ?? '')
+            )
+        ) +
+        '</om:MetaModel>\r\n#endif // __DESIGNER_DATA\r\n';
+    const xsd = (name: string, annotations = '') =>
+        `<xs:schema xmlns:b="http://schemas.microsoft.com/BizTalk/2003" xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:${name}">${annotations}<xs:element name="${name}" type="xs:string" /></xs:schema>`;
+    const btproj = (assembly: string, items: string) =>
+        `<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><PropertyGroup><AssemblyName>${assembly}</AssemblyName></PropertyGroup><ItemGroup>${items}</ItemGroup></Project>`;
+    const binding = (orchestration: string, port: string, pipeline = 'Contoso.Receive') =>
+        `<BindingInfo><ModuleRefCollection><ModuleRef Name="Contoso"><Services><Service Name="${orchestration}"><Ports><Port Name="Port_1" BindingOption="1"><ReceivePortRef Name="${port}" /></Port></Ports></Service></Services></ModuleRef></ModuleRefCollection><SendPortCollection /><ReceivePortCollection><ReceivePort Name="${port}" IsTwoWay="false"><ReceiveLocations><ReceiveLocation Name="${port}_File"><Address>C:\\in\\*.xml</Address><ReceiveLocationTransportType Name="FILE" /><ReceivePipeline Name="${pipeline}" FullyQualifiedName="${pipeline}, Contoso" Type="1" /></ReceiveLocation></ReceiveLocations></ReceivePort></ReceivePortCollection></BindingInfo>`;
+
+    /** Scan the files and return the files of each flow, by flow ID. */
+    const groupFiles = async (files: Record<string, string>) => {
+        for (const [file, content] of Object.entries(files)) {
+            fs.mkdirSync(path.dirname(path.join(workspace, file)), { recursive: true });
+            fs.writeFileSync(path.join(workspace, file), content);
+        }
+        const scan = await ArtifactScanner.getInstance().scan(workspace, 'biztalk');
+        assert.deepEqual(scan.parseErrors, []);
+        await InventoryService.getInstance().createFromScanResult(scan, 'Contoso');
+        const artifacts = await InventoryService.getInstance().getAllParsedArtifacts();
+        const fileOf = (id: string) => {
+            const found = artifacts.find((a) => a.id === id);
+            return path
+                .relative(workspace, path.resolve(workspace, found?.sourcePath ?? ''))
+                .replace(/\\/g, '/');
+        };
+        return Object.fromEntries(
+            detectFlowGroups(artifacts).groups.map((group) => [
+                group.id,
+                group.artifactIds.map(fileOf).sort(),
+            ])
+        );
+    };
+
+    const expression = shape('Expression', { Name: 'Expression_1' });
+    const steps = call('Contoso.Notify') + transform('Contoso.OrderToInvoice');
+    const branches = {
+        'an else branch': shape(
+            'Decision',
+            { Name: 'Decide' },
+            shape('DecisionBranch', { Name: 'Rule_1', Expression: 'true' }, expression),
+            shape('DecisionBranch', { IsGhostBranch: 'True', Name: 'Else' }, steps)
+        ),
+        'a group': shape('Task', { Name: 'Group' }, expression, steps),
+        'a listen branch': shape(
+            'Listen',
+            { Name: 'Listen' },
+            shape('ListenBranch', { Name: 'Branch' }, steps)
+        ),
+        'an exception handler': shape(
+            'Scope',
+            { Name: 'Scope' },
+            shape('Catch', { Name: 'Catch', ExceptionType: 'General Exception' }, steps)
+        ),
+    };
+    for (const [branch, body] of Object.entries(branches)) {
+        it(`follows calls and maps nested in ${branch}`, async () => {
+            const flows = await groupFiles({
+                'Receive.odx': odx('Contoso', 'Receive', { body }),
+                'Notify.odx': odx('Contoso', 'Notify', { body: expression }),
+                'OrderToInvoice.btm':
+                    '<mapsource Name="BizTalk Map"><SrcTree /><TrgTree /></mapsource>',
+            });
+            assert.deepEqual(flows, {
+                'flow-receive': ['Notify.odx', 'OrderToInvoice.btm', 'Receive.odx'],
+            });
+        });
+    }
+
+    it('adds the schemas of multi-part messages and pipelines with their imports', async () => {
+        const reference = (location: string) =>
+            `<xs:annotation><xs:appinfo><b:imports><b:namespace prefix="p" uri="urn:p" location="${location}" /></b:imports></xs:appinfo></xs:annotation>`;
+        const part = shape('PartDeclaration', { ClassName: 'Contoso.Order', Name: 'Body' });
+        const flows = await groupFiles({
+            // The multi-part type is declared in another orchestration file, which is not a flow
+            'Contract.odx': odx('Contoso', 'Contract', {
+                declares: shape('MultipartMessageType', { Name: 'OrderMessage' }, part),
+            }),
+            'Receive.odx': odx('Contoso', 'Receive', {
+                messages: message('Contoso.OrderMessage'),
+                body: expression,
+            }),
+            'Order.xsd': xsd('Order', reference('.\\Properties.xsd')),
+            'Properties.xsd': xsd('Properties', '<xs:import schemaLocation=".\\Common.xsd" />'),
+            'Common.xsd': xsd('Common'),
+            'Batch.xsd': xsd('Batch'),
+            'Unused.xsd': xsd('Unused'),
+            'Receive.btp':
+                '<Document><PolicyFilePath>BTSReceivePolicy.xml</PolicyFilePath><Stages><Stage CategoryId="1"><Components><Component><Name>Microsoft.BizTalk.Component.FFDasmComp</Name><Properties><Property Name="DocumentSpecNames"><Value>Contoso.Batch|Contoso.Order</Value></Property></Properties></Component></Components></Stage></Stages></Document>',
+            'Bindings.xml': binding('Contoso.Receive', 'RP_Orders'),
+        });
+        assert.deepEqual(flows, {
+            'flow-receive': [
+                'Batch.xsd',
+                'Bindings.xml',
+                'Common.xsd',
+                'Order.xsd',
+                'Properties.xsd',
+                'Receive.btp',
+                'Receive.odx',
+            ],
+        });
+    });
+
+    it('finds artifacts whose type name differs from their file name', async () => {
+        const flows = await groupFiles({
+            'Orders/Orders.btproj': btproj(
+                'Orders',
+                '<Pipeline Include="Pipelines\\Rcv.btp"><TypeName>ReceiveOrders</TypeName><Namespace>Contoso</Namespace></Pipeline>' +
+                    '<Schema Include="OrderV2.xsd"><TypeName>Order</TypeName><Namespace>Contoso</Namespace></Schema>'
+            ),
+            'Orders/Receive.odx': odx('Contoso', 'Receive', {
+                messages: message('Contoso.Order'),
+                body: expression,
+            }),
+            'Orders/OrderV2.xsd': xsd('OrderV2'),
+            'Orders/Pipelines/Rcv.btp': '<Document><Stages /></Document>',
+            // Same simple name, but another type
+            'Archive/Order.xsd': xsd('Order'),
+            'Bindings.xml': binding('Contoso.Receive', 'RP_Orders', 'Contoso.ReceiveOrders'),
+        });
+        assert.deepEqual(flows, {
+            'flow-receive': [
+                'Bindings.xml',
+                'Orders/OrderV2.xsd',
+                'Orders/Orders.btproj',
+                'Orders/Pipelines/Rcv.btp',
+                'Orders/Receive.odx',
+            ],
+        });
+    });
+
+    it('keeps versions side by side apart when they use the same type names', async () => {
+        const version = (folder: string) => ({
+            [`${folder}/Receive.odx`]: odx('Contoso', 'Receive', {
+                messages: message('Contoso.Order'),
+                body: call('Contoso.Notify'),
+            }),
+            [`${folder}/Notify.odx`]: odx('Contoso', 'Notify', {
+                body: expression,
+            }),
+            [`${folder}/Schemas/Order.xsd`]: xsd('Order'),
+            [`${folder}/Deploy/Bindings.xml`]: binding('Contoso.Receive', 'RP_Orders'),
+        });
+        const flows = await groupFiles({ ...version('V1'), ...version('V2') });
+        assert.deepEqual(
+            Object.values(flows).sort((a, b) => a[0].localeCompare(b[0])),
+            ['V1', 'V2'].map((folder) => [
+                `${folder}/Deploy/Bindings.xml`,
+                `${folder}/Notify.odx`,
+                `${folder}/Receive.odx`,
+                `${folder}/Schemas/Order.xsd`,
+            ])
         );
     });
 });
@@ -565,15 +805,16 @@ describe('Flow group validation and scoping helpers', () => {
     it('names and resolves references deterministically', () => {
         assert.equal(humanizeName('Orch_InvoiceNotification'), 'Invoice Notification');
         assert.equal(humanizeName('Contoso.HR.ProcessXMLInvoice'), 'Process XML Invoice');
+        assert.equal(humanizeName('Orchestration_1'), 'Orchestration 1');
         assert.equal(
             simpleName('Contoso.Pipelines.Rcv, Contoso.Pipelines, Version=1.0.0.0'),
             'rcv'
         );
         assert.equal(simpleName('..\\Cdm\\Invoice.xsd'), 'invoice');
         assert.equal(simpleName('Contoso.Schemas.Order+OrderLine'), 'order');
-        assert.equal(resolveGroupingMode('auto', 'biztalk'), 'deterministic');
+        assert.equal(resolveGroupingMode(undefined, 'biztalk'), 'deterministic');
         assert.equal(resolveGroupingMode(undefined, 'mulesoft'), 'copilot');
         assert.equal(resolveGroupingMode('copilot', 'biztalk'), 'copilot');
-        assert.equal(resolveGroupingMode('deterministic', 'tibco'), 'deterministic');
+        assert.equal(resolveGroupingMode('deterministic', 'tibco'), 'copilot');
     });
 });

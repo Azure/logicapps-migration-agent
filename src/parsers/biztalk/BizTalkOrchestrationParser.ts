@@ -13,6 +13,7 @@ import { IArtifactParser, ArtifactSummary } from '../IParser';
 import { ParseOptions, ParserCapabilities, ParseErrorCodes, ProgressCallback } from '../types';
 import {
     BizTalkOrchestrationInfo,
+    BizTalkOrchestrationReferences,
     BizTalkShape,
     BizTalkReceiveShape,
     BizTalkSendShape,
@@ -203,6 +204,7 @@ export class BizTalkOrchestrationParser extends AbstractParser implements IArtif
 
         // Get module/namespace name
         const namespace = this.getElementName(moduleElement, 'Unknown');
+        const references = this.parseReferences(moduleElement, namespace);
 
         // Find the ServiceDeclaration (orchestration)
         const serviceElement = this.findChildByType(moduleElement, 'ServiceDeclaration');
@@ -228,6 +230,7 @@ export class BizTalkOrchestrationParser extends AbstractParser implements IArtif
                     variables: [],
                     correlationTypes: this.parseCorrelationTypes(moduleElement, errors),
                     correlationSets: [],
+                    references,
                     isServiceLink: true,
                     description: this.getPropertyValue(methodMessageTypeElement, 'Description'),
                 };
@@ -249,6 +252,7 @@ export class BizTalkOrchestrationParser extends AbstractParser implements IArtif
                 variables: [],
                 correlationTypes: this.parseCorrelationTypes(moduleElement, errors),
                 correlationSets: [],
+                references,
                 isServiceLink: true,
                 description: this.getPropertyValue(moduleElement, 'Description'),
             };
@@ -281,8 +285,42 @@ export class BizTalkOrchestrationParser extends AbstractParser implements IArtif
             variables,
             correlationTypes,
             correlationSets,
+            references,
             isServiceLink: false,
             description: this.getPropertyValue(serviceElement, 'Description'),
+        };
+    }
+
+    /**
+     * Collect what an orchestration file refers to and declares, at any nesting level.
+     */
+    private parseReferences(
+        moduleElement: Element,
+        namespace: string
+    ): BizTalkOrchestrationReferences {
+        const elements = getAllElements(moduleElement, 'om:Element');
+        const ofType = (...types: string[]) =>
+            elements.filter((el) => types.includes(getAttr(el, 'Type') || ''));
+        const valuesOf = (found: Element[], ...properties: string[]) => [
+            ...new Set(
+                found
+                    .map((el) =>
+                        properties.map((name) => this.getPropertyValue(el, name)).find(Boolean)
+                    )
+                    .filter((value): value is string => !!value)
+            ),
+        ];
+
+        return {
+            orchestrations: valuesOf(ofType('Call', 'Exec'), 'Invokee', 'TypeName'),
+            maps: valuesOf(ofType('Transform'), 'ClassName'),
+            multiPartTypes: ofType('MultipartMessageType').map((el) => ({
+                name: `${namespace}.${this.getElementName(el, '')}`,
+                partTypes: valuesOf(this.findChildrenByType(el, 'PartDeclaration'), 'ClassName'),
+            })),
+            hasShapes: ofType('ServiceBody').some(
+                (body) => getAllElements(body, 'om:Element').length > 0
+            ),
         };
     }
 
@@ -1188,6 +1226,10 @@ export class BizTalkOrchestrationParser extends AbstractParser implements IArtif
                     messageTypes: orchInfo.messages
                         .map((m) => m.messageTypeName)
                         .filter((t) => t && t !== 'System.Xml.XmlDocument'),
+                    calledOrchestrations: orchInfo.references.orchestrations,
+                    usedMaps: orchInfo.references.maps,
+                    multiPartTypes: orchInfo.references.multiPartTypes,
+                    hasShapes: orchInfo.references.hasShapes,
                 },
             },
         };

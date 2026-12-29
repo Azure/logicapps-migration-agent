@@ -58,6 +58,9 @@ export interface BizTalkProjectInfo {
     /** Project references to other projects */
     readonly projectReferences: readonly string[];
 
+    /** Qualified .NET type name of each item, which can differ from its file name */
+    readonly itemTypeNames: readonly { readonly path: string; readonly typeName: string }[];
+
     /** Assembly references */
     readonly assemblyReferences: readonly BizTalkAssemblyReference[];
 }
@@ -642,6 +645,27 @@ export interface BizTalkCorrelationSet {
 }
 
 /**
+ * What an orchestration file refers to and declares. Read from the whole designer XML, so shapes
+ * nested in groups and in decision, listen or exception branches are included.
+ */
+export interface BizTalkOrchestrationReferences {
+    /** Orchestrations called or started */
+    readonly orchestrations: readonly string[];
+
+    /** Maps used by Transform shapes */
+    readonly maps: readonly string[];
+
+    /** Multi-part message types declared in this file, with the types of their parts */
+    readonly multiPartTypes: readonly {
+        readonly name: string;
+        readonly partTypes: readonly string[];
+    }[];
+
+    /** False when the file only declares types, like a generated service contract */
+    readonly hasShapes: boolean;
+}
+
+/**
  * Complete orchestration metadata.
  */
 export interface BizTalkOrchestrationInfo {
@@ -671,6 +695,9 @@ export interface BizTalkOrchestrationInfo {
 
     /** Correlation sets */
     readonly correlationSets: readonly BizTalkCorrelationSet[];
+
+    /** Referenced and declared types */
+    readonly references: BizTalkOrchestrationReferences;
 
     /** Whether this orchestration is a service link */
     readonly isServiceLink: boolean;
@@ -964,6 +991,9 @@ export interface BizTalkSchemaInfo {
 
     /** Included schemas */
     readonly includes: readonly string[];
+
+    /** Property schemas that define the promoted properties */
+    readonly propertySchemas: readonly string[];
 }
 
 // =============================================================================

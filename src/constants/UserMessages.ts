@@ -38,16 +38,6 @@ export class UserPrompts {
         return format('Planning choices: {0}', flowId);
     }
 
-    static applyPlanningChoiceToAllFlows(question: string, choice: string): string {
-        return format(
-            'Use "{1}" for "{0}" in all flows of this workspace? Answers already chosen for a flow are kept.',
-            question,
-            choice
-        );
-    }
-
-    static readonly BUTTON_APPLY_TO_ALL_FLOWS = 'Apply to All Flows';
-
     static readonly PLANNING_CHOICES_PAUSED =
         'Planning paused. Your answered choices are saved; resume planning when ready.';
 
@@ -222,13 +212,6 @@ export class UserPrompts {
             'Detected {0} logical group(s) from orchestration call chains and port bindings; {1} artifact(s) are shared between groups.',
             count,
             shared
-        );
-    }
-
-    static editedSkillsBackedUp(skills: string[]): string {
-        return format(
-            'Updated migration skills you had edited ({0}); your versions were saved as SKILL.md.bak. Move your rules to CUSTOM.md in the same folder so they are kept on future updates.',
-            skills.join(', ')
         );
     }
 

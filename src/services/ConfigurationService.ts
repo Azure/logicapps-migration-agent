@@ -8,7 +8,7 @@
 import * as vscode from 'vscode';
 import { LoggingService } from './LoggingService';
 import { StateManager } from './StateManager';
-import { SourcePlatform } from '../types/platforms';
+import { isBizTalkPlatform, SourcePlatform } from '../types/platforms';
 
 export type { SourcePlatform } from '../types/platforms';
 
@@ -166,6 +166,13 @@ export class ConfigurationService implements vscode.Disposable {
      */
     public getSourcePlatform(): SourcePlatform {
         return this.getConfig().sourcePlatform;
+    }
+
+    /**
+     * True for BizTalk sources. Logical groups are detected without Copilot only for them.
+     */
+    public isBizTalkSource(): boolean {
+        return isBizTalkPlatform(this.getSourcePlatform());
     }
 
     /**

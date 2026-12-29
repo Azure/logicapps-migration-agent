@@ -59,11 +59,11 @@ Also pass `sharedArtifactIds` and `ungroupedArtifactIds` at the top level.
 ## 4. Procedure
 
 1. Call `migration_detectFlowGroups` to get `proposedGroups`, `proposedSharedArtifactIds`, `proposedUngroupedArtifactIds`, `missingProjects`, the artifact summaries and the connection graph.
-2. If `proposedGroups` is not empty, store it as-is (improved names/descriptions only). Do NOT read or decompile sources to re-derive groups.
-3. Only when orchestrations exist solely in compiled assemblies (no `.odx` artifacts) or `proposedGroups` is empty:
+2. **Only if `proposedGroups` is empty** or orchestrations exist solely in compiled assemblies (no `.odx` artifacts):
    a. Call `migration_listArtifacts` with `category="custom-code"` to find DLLs.
    b. Decompile relevant DLLs per skill `dependency-and-decompilation-analysis` §2 to discover orchestration call relationships.
    c. Merge groups only with that direct call evidence and state it in `explanation`.
+3. Otherwise keep `proposedGroups` as they are and improve names and descriptions only. Do NOT read or decompile sources to re-derive groups.
 4. Call `migration_discovery_storeFlowGroups` with `groups`, `sharedArtifactIds`, `ungroupedArtifactIds`, and `explanation`. If `missingProjects` is not empty, say in `explanation` that those projects must be added to the source folder.
 
 ---

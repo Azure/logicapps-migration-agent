@@ -10,7 +10,8 @@
  */
 
 import { ParsedArtifact } from '../stages/discovery/types';
-import { simpleName } from '../stages/discovery/FlowGroupDetector';
+import { orchestrationReferences, simpleName } from '../stages/discovery/FlowGroupDetector';
+import { isBizTalkPlatform } from '../types/platforms';
 
 /**
  * Component detail for educational view
@@ -123,7 +124,7 @@ export interface FlowGroup {
     };
     /** Entry point for this flow (if message-flow category) */
     entryPoint?: {
-        type: 'receive-location' | 'receive-port' | 'orchestration' | 'flow';
+        type: 'receive-location' | 'receive-port' | 'orchestration';
         name: string;
         messageType?: string;
     };
@@ -198,6 +199,20 @@ export interface ArtifactConnection {
  */
 interface ArtifactConnectionGraph {
     connections: ArtifactConnection[];
+}
+
+function isBizTalkArtifact(artifact: ParsedArtifact): boolean {
+    return isBizTalkPlatform(artifact.ir.metadata?.source?.platform);
+}
+
+/**
+ * Whether a map's schema reference names a schema. BizTalk references are compared by exact
+ * name, because substring matches link "Order" to "PurchaseOrder".
+ */
+function referencesSchema(map: ParsedArtifact, reference: string, schemaKey: string): boolean {
+    return isBizTalkArtifact(map)
+        ? simpleName(reference) === simpleName(schemaKey)
+        : reference.includes(schemaKey) || schemaKey.includes(reference.replace(/.*\//, ''));
 }
 
 /**
@@ -545,10 +560,9 @@ export class LLMFlowGenerator {
                     const targetRef = map.target?.schemaRef || btmMap.targetSchema;
 
                     if (sourceRef) {
-                        // Find artifacts that define this source schema (exact simple name:
-                        // substring matches link "Order" to "PurchaseOrder")
+                        // Find artifacts that define this source schema
                         for (const [schemaKey, schemaArtifactIds] of artifactsBySchema) {
-                            if (simpleName(sourceRef) === simpleName(schemaKey)) {
+                            if (referencesSchema(a, sourceRef, schemaKey)) {
                                 for (const saId of schemaArtifactIds) {
                                     if (saId !== a.id) {
                                         connections.push({
@@ -565,7 +579,7 @@ export class LLMFlowGenerator {
 
                     if (targetRef) {
                         for (const [schemaKey, schemaArtifactIds] of artifactsBySchema) {
-                            if (simpleName(targetRef) === simpleName(schemaKey)) {
+                            if (referencesSchema(a, targetRef, schemaKey)) {
                                 for (const saId of schemaArtifactIds) {
                                     if (saId !== a.id) {
                                         connections.push({
@@ -666,62 +680,31 @@ export class LLMFlowGenerator {
         }
 
         // ── Connection Type 6: Orchestration-to-orchestration calls ──
-        // Detect Call Orchestration / Start Orchestration from IR actions
+        // Detect Call Orchestration / Start Orchestration shapes at any nesting level
         for (const a of artifacts) {
             if (a.type !== 'orchestration') {
                 continue;
             }
-            const allActions = this.collectAllActions(a.ir.actions || []);
-            for (const action of allActions) {
-                const sourceMapping = action.sourceMapping as
-                    | {
-                          biztalk?: {
-                              shapeType?: string;
-                              calledOrchestration?: string;
-                              startedOrchestration?: string;
-                          };
-                      }
-                    | undefined;
-                const biztalk = sourceMapping?.biztalk;
-                if (!biztalk) {
-                    continue;
-                }
-
-                let targetOrchName: string | undefined;
-                if (biztalk.shapeType === 'CallOrchestration' && biztalk.calledOrchestration) {
-                    targetOrchName = biztalk.calledOrchestration;
-                } else if (
-                    biztalk.shapeType === 'StartOrchestration' &&
-                    biztalk.startedOrchestration
-                ) {
-                    targetOrchName = biztalk.startedOrchestration;
-                } else if (action.type === 'call-workflow') {
-                    const config = (action as { config?: { workflowName?: string } }).config;
-                    targetOrchName = config?.workflowName;
-                }
-
-                if (targetOrchName) {
-                    // Match by artifact name (short or fully-qualified)
-                    for (const other of artifacts) {
-                        if (other.id === a.id || other.type !== 'orchestration') {
-                            continue;
-                        }
-                        // Match exact or namespace-qualified names only; substring matches
-                        // ("Order" vs "OrderStatus") create false call chains.
-                        const otherName = other.name;
-                        if (
-                            targetOrchName === otherName ||
-                            targetOrchName.endsWith('.' + otherName) ||
-                            targetOrchName.endsWith('/' + otherName) ||
-                            otherName.endsWith('.' + targetOrchName)
-                        ) {
-                            connections.push({
-                                fromId: a.id,
-                                toId: other.id,
-                                type: 'orchestration-calls',
-                                evidence: `Orchestration "${a.name}" calls orchestration "${other.name}" (${biztalk.shapeType || 'call-workflow'}: "${targetOrchName}")`,
-                            });
-                        }
+            for (const targetOrchName of orchestrationReferences(a).calls) {
+                for (const other of artifacts) {
+                    if (other.id === a.id || other.type !== 'orchestration') {
+                        continue;
+                    }
+                    // Match exact or namespace-qualified names only; substring matches
+                    // ("Order" vs "OrderStatus") create false call chains.
+                    const otherName = other.name;
+                    if (
+                        targetOrchName === otherName ||
+                        targetOrchName.endsWith('.' + otherName) ||
+                        targetOrchName.endsWith('/' + otherName) ||
+                        otherName.endsWith('.' + targetOrchName)
+                    ) {
+                        connections.push({
+                            fromId: a.id,
+                            toId: other.id,
+                            type: 'orchestration-calls',
+                            evidence: `Orchestration "${a.name}" calls orchestration "${other.name}" ("${targetOrchName}")`,
+                        });
                     }
                 }
             }
@@ -758,7 +741,9 @@ export class LLMFlowGenerator {
                         targetName === other.name ||
                         targetName.endsWith('.' + other.name) ||
                         targetName.endsWith('/' + other.name) ||
-                        other.name.endsWith('.' + targetName)
+                        other.name.endsWith('.' + targetName) ||
+                        (!isBizTalkArtifact(a) &&
+                            (other.name.includes(targetName) || targetName.includes(other.name)))
                     ) {
                         connections.push({
                             fromId: a.id,

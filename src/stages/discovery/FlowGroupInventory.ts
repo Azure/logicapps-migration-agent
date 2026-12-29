@@ -1,8 +1,8 @@
 /**
  * Flow Group Inventory
  *
- * Text shown on Home flow cards and the exportable Markdown inventory that maps every
- * logical group to its entry points, orchestrations, exit points and artifacts.
+ * Text shown on Home flow cards of BizTalk sources and the exportable Markdown inventory that
+ * maps every logical group to its entry points, orchestrations, exit points and artifacts.
  *
  * @module stages/discovery/FlowGroupInventory
  */
@@ -17,13 +17,6 @@ export interface InventoryArtifactInfo {
 }
 
 export type ArtifactLookup = (artifactId: string) => InventoryArtifactInfo | undefined;
-
-const PROCESS_TYPES: ReadonlySet<string> = new Set([
-    'orchestration',
-    'flow',
-    'process',
-    'workflow',
-]);
 
 /** Receive → process → send summary of one flow, for display. */
 export interface FlowRoute {
@@ -40,11 +33,11 @@ function byName(a: string, b: string): number {
 export function describeFlowRoute(group: FlowGroup, lookup: ArtifactLookup): FlowRoute {
     const processes = group.artifactIds
         .map((id) => lookup(id))
-        .filter((info): info is InventoryArtifactInfo => !!info && PROCESS_TYPES.has(info.type))
+        .filter((info): info is InventoryArtifactInfo => info?.type === 'orchestration')
         .map((info) => info.name)
         .sort(byName);
     const entry =
-        group.entryPoint && !PROCESS_TYPES.has(group.entryPoint.type)
+        group.entryPoint && group.entryPoint.type !== 'orchestration'
             ? group.entryPoint.name
             : undefined;
     return {
@@ -63,25 +56,6 @@ export function entryLabel(route: FlowRoute): string {
     return route.additionalEntries > 0
         ? `${route.entry} (+${route.additionalEntries} more)`
         : route.entry;
-}
-
-/**
- * Small flows without custom code can skip decompilation and broad reference lookups.
- * Project files are containers, not code to decompile.
- */
-export function isSimpleFlow(
-    artifacts: readonly (InventoryArtifactInfo | undefined)[],
-    maxArtifacts = 6
-): boolean {
-    if (artifacts.length === 0 || artifacts.length > maxArtifacts) {
-        return false;
-    }
-    return artifacts.every(
-        (artifact) =>
-            !!artifact &&
-            (artifact.type !== 'custom-code' ||
-                /\.(btproj|csproj|vbproj|sln)$/i.test(artifact.sourcePath ?? ''))
-    );
 }
 
 /** Lower-case text a Home search box matches against. */
@@ -154,7 +128,7 @@ export function renderFlowGroupInventoryMarkdown(
         '',
         '## Flows',
         '',
-        '| Flow | ID | Entry | Orchestrations / flows | Exits | Artifacts |',
+        '| Flow | ID | Entry | Orchestrations | Exits | Artifacts |',
         '| --- | --- | --- | --- | --- | --- |'
     );
     for (const group of result.groups) {

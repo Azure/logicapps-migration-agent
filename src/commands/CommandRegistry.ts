@@ -12,6 +12,7 @@ import * as cp from 'child_process';
 import { LoggingService } from '../services/LoggingService';
 import { TelemetryService } from '../services/TelemetryService';
 import { StateManager } from '../services/StateManager';
+import { ConfigurationService } from '../services/ConfigurationService';
 import { ErrorHandler } from '../errors/ErrorHandler';
 import { MsiExtractorService } from '../services/MsiExtractorService';
 import { DiscoveryService } from '../stages/discovery';
@@ -30,7 +31,7 @@ import { DiscoveryWebviewPanel, SourceFlowVisualizer } from '../views/discovery'
 import { PlanningWebviewPanel } from '../views/planning';
 import { ConversionWebviewPanel } from '../views/conversion';
 import { UserPrompts } from '../constants/UserMessages';
-import { ChatPrompts, ProvisioningMode } from '../constants/ChatPrompts';
+import { ChatPrompts } from '../constants/ChatPrompts';
 import type { GeneratedFlowResult } from '../services/LLMFlowGenerator';
 
 /**
@@ -186,11 +187,6 @@ export class CommandRegistry implements vscode.Disposable {
                 id: 'logicAppsMigrationAgent.exportPlanReport',
                 handler: this.handleExportPlanReport.bind(this),
                 title: 'Export Planning Report',
-            },
-            {
-                id: 'logicAppsMigrationAgent.exportPlanMarkdown',
-                handler: this.handleExportPlanMarkdown.bind(this),
-                title: 'Export Planning Requirements (Markdown)',
             },
         ];
 
@@ -804,7 +800,7 @@ export class CommandRegistry implements vscode.Disposable {
                 );
 
                 // Auto-start logical group detection if groups are not available yet;
-                // otherwise offer to re-detect them when the inventory changed.
+                // otherwise offer to re-detect BizTalk groups when the inventory changed.
                 try {
                     const { DiscoveryCacheService } =
                         await import('../stages/discovery/DiscoveryCacheService');
@@ -812,7 +808,7 @@ export class CommandRegistry implements vscode.Disposable {
                     const flowGroups = discoveryCache.getFlowGroups();
                     if (!discoveryCache.hasFlowGroups() || !flowGroups) {
                         await this.handleViewFlowVisualization();
-                    } else {
+                    } else if (ConfigurationService.getInstance().isBizTalkSource()) {
                         const inventoryIds = (
                             await InventoryService.getInstance().getAllParsedArtifacts()
                         ).map((artifact) => artifact.id);
@@ -931,29 +927,21 @@ export class CommandRegistry implements vscode.Disposable {
         return resolveGroupingMode(
             vscode.workspace
                 .getConfiguration('logicAppsMigrationAgent')
-                .get<string>('discovery.groupingMode', 'auto'),
-            StateManager.getInstance().getState().sourcePlatform
+                .get<string>('discovery.groupingMode'),
+            ConfigurationService.getInstance().getSourcePlatform()
         );
     }
 
-    private getProvisioningMode(): ProvisioningMode {
-        return vscode.workspace
-            .getConfiguration('logicAppsMigrationAgent.azure')
-            .get<string>('provisioningMode', 'provision') === 'offline'
-            ? 'offline'
-            : 'provision';
-    }
-
     /**
-     * Group the discovered artifacts from call chains, references and port bindings (no Copilot)
-     * and show Home. Returns false when no orchestration/flow exists, so Copilot can group instead.
+     * Group the discovered BizTalk artifacts from call chains, references and port bindings (no
+     * Copilot) and show Home. Returns false when nothing can be grouped, so Copilot can try instead.
      */
     private async detectFlowGroupsDeterministically(extensionUri: vscode.Uri): Promise<boolean> {
         const artifacts = await InventoryService.getInstance().getAllParsedArtifacts();
         const result = detectFlowGroups(artifacts);
         if (result.groups.length === 0) {
             LoggingService.getInstance().info(
-                '[Discovery] No orchestrations or flows to group deterministically; using Copilot'
+                '[Discovery] No orchestrations or routes to group deterministically; using Copilot'
             );
             return false;
         }
@@ -1188,7 +1176,6 @@ export class CommandRegistry implements vscode.Disposable {
                     flowId: flowId as string,
                     artifactList,
                     reconsiderChoices: trigger === 'review-choices',
-                    simpleFlow: SourceFlowVisualizer.isSimpleFlowGroup(flowId as string),
                 }),
             });
             logger.debug('[Planning] Agent chat opened successfully');
@@ -1300,7 +1287,6 @@ export class CommandRegistry implements vscode.Disposable {
                     outputProjectRoot,
                     outputLogicAppName,
                     outputLogicAppRoot,
-                    provisioningMode: this.getProvisioningMode(),
                 }),
             });
             logger.debug('[Conversion] Agent chat opened successfully');
@@ -1459,7 +1445,6 @@ export class CommandRegistry implements vscode.Disposable {
                     outputLogicAppRoot,
                     resourceGroup: rg,
                     location: loc,
-                    provisioningMode: this.getProvisioningMode(),
                 }),
             });
             logger.debug(`[Conversion] Agent chat opened for task: ${taskId}`);
@@ -1651,7 +1636,6 @@ export class CommandRegistry implements vscode.Disposable {
                     outputLogicAppRoot,
                     resourceGroup: rg2,
                     location: loc2,
-                    provisioningMode: this.getProvisioningMode(),
                 }),
             });
             logger.debug('[Conversion] Convert All agent chat opened successfully');
@@ -1884,43 +1868,6 @@ export class CommandRegistry implements vscode.Disposable {
         if (filePath) {
             const openAction = await vscode.window.showInformationMessage(
                 `Planning report saved successfully.`,
-                'Open File',
-                'Open Folder'
-            );
-            if (openAction === 'Open File') {
-                await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(filePath));
-            } else if (openAction === 'Open Folder') {
-                const folderPath = (await import('path')).dirname(filePath);
-                await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(folderPath));
-            }
-        }
-    }
-
-    /**
-     * Export the finalized plan as a Markdown requirements.md
-     */
-    private async handleExportPlanMarkdown(flowId?: string, planId?: string): Promise<void> {
-        const logger = LoggingService.getInstance();
-
-        if (!flowId) {
-            vscode.window.showWarningMessage('No flow specified for requirements export.');
-            return;
-        }
-
-        logger.debug(`[Export] Generating planning requirements (Markdown) for flow: ${flowId}`);
-        const { ReportExporterService } = await import('../services/ReportExporterService');
-        const exporter = ReportExporterService.getInstance();
-        const filePath = await exporter.generatePlanningMarkdown(flowId, planId);
-
-        TelemetryService.getInstance().logStep('report.exported', {
-            type: 'planning-markdown',
-            flowId,
-            success: !!filePath,
-        });
-
-        if (filePath) {
-            const openAction = await vscode.window.showInformationMessage(
-                `Planning requirements saved successfully.`,
                 'Open File',
                 'Open Folder'
             );

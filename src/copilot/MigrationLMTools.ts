@@ -17,7 +17,6 @@
  */
 
 import * as vscode from 'vscode';
-import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { InventoryService } from '../stages/discovery/InventoryService';
@@ -25,13 +24,13 @@ import { ParsedArtifact } from '../stages/discovery/types';
 import {
     detectFlowGroups,
     findCrossGroupDependencies,
+    findMissingProjectReferences,
     findUndeclaredSharedArtifacts,
     scopeEndpointsToFlow,
 } from '../stages/discovery/FlowGroupDetector';
 import { LoggingService } from '../services/LoggingService';
 import { TelemetryService } from '../services/TelemetryService';
-import { StateManager } from '../services/StateManager';
-import { searchMappingSkill } from '../services/MappingSkillLookup';
+import { ConfigurationService } from '../services/ConfigurationService';
 import { ContextBuilder, ContextScope } from './ContextBuilder';
 import { SourceFlowVisualizer } from '../views/discovery/SourceFlowVisualizer';
 import { GeneratedFlowResult, LLMFlowGenerator, FlowGroup } from '../services/LLMFlowGenerator';
@@ -43,12 +42,6 @@ import { PlanningFileService, PLANNING_FILES } from '../stages/planning/Planning
 import { validateWorkflowDefinition } from '../workflowSchema';
 import { ConversionService } from '../stages/conversion/ConversionService';
 import { ConversionFileService } from '../stages/conversion/ConversionFileService';
-import {
-    checkTaskArtifacts,
-    renderTraceabilityMarkdown,
-    toOutputProjectName,
-    TraceableArtifact,
-} from '../stages/conversion/Traceability';
 import { MermaidValidationService } from '../services/MermaidValidationService';
 import type { ConversionTask, ConversionTaskOutput, ConversionTaskPlan } from '../stages/conversion/types';
 import { PlanningPreflightTool } from './PlanningPreflightTool';
@@ -1119,12 +1112,7 @@ class DetectFlowGroupsTool implements vscode.LanguageModelTool<DetectFlowGroupsI
 
         // If a groupId is provided, try to return cached flow group data
         if (input.groupId) {
-            // The disk-backed discovery cache holds the complete groups (endpoint scopes, shared artifacts)
-            const { DiscoveryCacheService } =
-                await import('../stages/discovery/DiscoveryCacheService');
-            const cachedFlowGroups =
-                DiscoveryCacheService.getInstance().getFlowGroups() ??
-                SourceFlowVisualizer.getStaticCachedFlowGroups();
+            const cachedFlowGroups = SourceFlowVisualizer.getStaticCachedFlowGroups();
             if (cachedFlowGroups) {
                 const group = cachedFlowGroups.groups.find((g) => g.id === input.groupId);
                 if (group) {
@@ -1160,9 +1148,13 @@ class DetectFlowGroupsTool implements vscode.LanguageModelTool<DetectFlowGroupsI
                         );
                     }
 
-                    // Build compact summaries for only this group's artifacts. Shared binding
+                    // Build compact summaries for only this group's artifacts. Shared BizTalk binding
                     // files hold every port of the application, so keep only this flow's ports.
-                    const sharedIds = new Set(cachedFlowGroups.sharedArtifactIds ?? []);
+                    const isBizTalk = ConfigurationService.getInstance().isBizTalkSource();
+                    const endpointNames = isBizTalk ? group.endpointNames : undefined;
+                    const sharedIds = new Set(
+                        isBizTalk ? (cachedFlowGroups.sharedArtifactIds ?? []) : []
+                    );
                     const artifactSummaries = groupArtifacts.map((a) => {
                         const summary: Record<string, unknown> = {
                             id: a.id,
@@ -1175,7 +1167,7 @@ class DetectFlowGroupsTool implements vscode.LanguageModelTool<DetectFlowGroupsI
                         const scoped = scopeEndpointsToFlow(
                             a.ir.endpoints?.receive ?? [],
                             a.ir.endpoints?.send ?? [],
-                            group.endpointNames
+                            endpointNames
                         );
                         if (scoped.omitted > 0) {
                             summary.endpointsOfOtherFlowsOmitted = scoped.omitted;
@@ -1235,10 +1227,12 @@ class DetectFlowGroupsTool implements vscode.LanguageModelTool<DetectFlowGroupsI
                                     description: group.description,
                                     category: group.category,
                                     artifactIds: group.artifactIds,
-                                    ...(group.entryPoint ? { entryPoint: group.entryPoint } : {}),
-                                    ...(group.exitPoints ? { exitPoints: group.exitPoints } : {}),
-                                    ...(group.endpointNames
-                                        ? { endpointNames: group.endpointNames }
+                                    ...(isBizTalk
+                                        ? {
+                                              entryPoint: group.entryPoint,
+                                              exitPoints: group.exitPoints,
+                                              endpointNames,
+                                          }
                                         : {}),
                                 },
                                 totalArtifactsInGroup: group.artifactIds.length,
@@ -1252,11 +1246,15 @@ class DetectFlowGroupsTool implements vscode.LanguageModelTool<DetectFlowGroupsI
                                     'This is a CACHED flow group. The artifacts listed belong to this group. ' +
                                     'Call migration_getArtifactDetails and migration_readSourceFile for each artifact to extract configuration details, ' +
                                     'then generate the Mermaid diagram and proceed with your workflow. ' +
-                                    'FLOW SCOPE: when group.endpointNames is present, ONLY those receive locations/ports and send ports belong to this flow. ' +
-                                    'Binding files and artifacts marked sharedWithOtherFlows also contain ports, schemas or code of OTHER flows — ' +
-                                    'ignore the parts that are not used by this flow and never draw ports or adapters of other flows in this flow diagram, components or message flow. ' +
-                                    'If any required dependency or detail is unresolved, expand to full-project lookup using migration_listArtifacts/migration_searchArtifacts and read additional artifacts outside this group; ' +
-                                    'report what you find there as external dependencies of this flow rather than as part of it.',
+                                    (isBizTalk
+                                        ? 'FLOW SCOPE: when group.endpointNames is present, ONLY those receive locations/ports and send ports belong to this flow. ' +
+                                          'Binding files and artifacts marked sharedWithOtherFlows also contain ports, schemas or code of OTHER flows — ' +
+                                          'ignore the parts that are not used by this flow and never draw ports or adapters of other flows in this flow diagram, components or message flow. '
+                                        : '') +
+                                    'If any required dependency or detail is unresolved, expand to full-project lookup using migration_listArtifacts/migration_searchArtifacts and read additional artifacts outside this group' +
+                                    (isBizTalk
+                                        ? '; report what you find there as external dependencies of this flow rather than as part of it.'
+                                        : ' before finalizing results.'),
                             })
                         ),
                     ]);
@@ -1373,8 +1371,10 @@ class DetectFlowGroupsTool implements vscode.LanguageModelTool<DetectFlowGroupsI
                 `[LMTool] migration_detectFlowGroups: ${parsedArtifacts.length} artifacts, ${connections.length} connections, ${receiveLocationCount} receive location(s)`
             );
 
-            // Deterministic proposal: same inventory → same groups and IDs
-            const proposal = detectFlowGroups(parsedArtifacts);
+            // Deterministic BizTalk proposal: same inventory → same groups and IDs
+            const proposal = ConfigurationService.getInstance().isBizTalkSource()
+                ? detectFlowGroups(parsedArtifacts)
+                : undefined;
 
             return new vscode.LanguageModelToolResult([
                 new vscode.LanguageModelTextPart(
@@ -1382,28 +1382,43 @@ class DetectFlowGroupsTool implements vscode.LanguageModelTool<DetectFlowGroupsI
                         success: true,
                         totalArtifacts: parsedArtifacts.length,
                         receiveLocationCount,
-                        proposedGroups: proposal.groups,
-                        proposedSharedArtifactIds: proposal.sharedArtifactIds ?? [],
-                        proposedUngroupedArtifactIds: proposal.ungroupedArtifactIds,
-                        proposalExplanation: proposal.explanation,
-                        missingProjects: proposal.missingProjects ?? [],
+                        ...(proposal
+                            ? {
+                                  proposedGroups: proposal.groups,
+                                  proposedSharedArtifactIds: proposal.sharedArtifactIds ?? [],
+                                  proposedUngroupedArtifactIds: proposal.ungroupedArtifactIds,
+                                  proposalExplanation: proposal.explanation,
+                                  missingProjects: proposal.missingProjects ?? [],
+                              }
+                            : {}),
                         artifacts: artifactSummaries,
                         connectionGraph: connections,
-                        instructions:
-                            'proposedGroups were computed deterministically from Call/Start Orchestration chains, map/schema references, port bindings and subscription filters. ' +
-                            'Store them with migration_discovery_storeFlowGroups, keeping each proposed group id, artifactIds, endpointNames, entryPoint and exitPoints unchanged, ' +
-                            'and pass proposedSharedArtifactIds as sharedArtifactIds and proposedUngroupedArtifactIds as ungroupedArtifactIds. ' +
-                            'You may improve name and description from the artifact names and endpoints; do not read source files for this. ' +
-                            'Do NOT split a proposed group. Merge proposed groups only with direct evidence of a call relationship the parser missed (e.g. orchestrations that exist only in compiled assemblies), and state that evidence in explanation. ' +
-                            'Grouping rules when proposedGroups is empty or incomplete: one group per orchestration cluster linked by orchestration-calls edges (directly or transitively); ' +
-                            'all receive locations and ports that feed the same orchestration belong to that orchestration group; ' +
-                            'a receive port routed only to send ports by subscription filter (no orchestration) is its own messaging route group. ' +
-                            'Artifacts used by more than one group — canonical/common schemas, shared pipelines or helper code, and binding files holding the ports of several flows — ' +
-                            'must be listed in sharedArtifactIds AND in the artifactIds of every group that uses them, instead of merging those groups. ' +
-                            'Set each group endpointNames to the receive locations/ports and send ports of that flow so shared binding files are scoped per flow. ' +
-                            'Only leave artifacts ungrouped when no group references them. ' +
-                            'When receiveLocationCount is 0, use entryPoint types such as orchestration, trigger, adapter or internal-entry (not receive-location). ' +
-                            'If missingProjects is not empty, mention it in explanation: referenced projects are missing from the source folder and must be added before analysis.',
+                        instructions: proposal
+                            ? 'proposedGroups were computed deterministically from Call/Start Orchestration chains, map/schema references, port bindings and subscription filters. ' +
+                              'Store them with migration_discovery_storeFlowGroups, keeping each proposed group id, artifactIds, endpointNames, entryPoint and exitPoints unchanged, ' +
+                              'and pass proposedSharedArtifactIds as sharedArtifactIds and proposedUngroupedArtifactIds as ungroupedArtifactIds. ' +
+                              'You may improve name and description from the artifact names and endpoints; do not read source files for this. ' +
+                              'Do NOT split a proposed group. Merge proposed groups only with direct evidence of a call relationship the parser missed (e.g. orchestrations that exist only in compiled assemblies), and state that evidence in explanation. ' +
+                              'Grouping rules when proposedGroups is empty or incomplete: one group per orchestration cluster linked by orchestration-calls edges (directly or transitively); ' +
+                              'all receive locations and ports that feed the same orchestration belong to that orchestration group; ' +
+                              'a receive port routed only to send ports by subscription filter (no orchestration) is its own messaging route group. ' +
+                              'Artifacts used by more than one group — canonical/common schemas, shared pipelines or helper code, and binding files holding the ports of several flows — ' +
+                              'must be listed in sharedArtifactIds AND in the artifactIds of every group that uses them, instead of merging those groups. ' +
+                              'Set each group endpointNames to the receive locations/ports and send ports of that flow so shared binding files are scoped per flow. ' +
+                              'Only leave artifacts ungrouped when no group references them. ' +
+                              'When receiveLocationCount is 0, use entryPoint types such as orchestration, trigger, adapter or internal-entry (not receive-location). ' +
+                              'If missingProjects is not empty, mention it in explanation: referenced projects are missing from the source folder and must be added before analysis.'
+                            : 'Use the artifacts and connectionGraph to determine logical flow groups. ' +
+                              'CRITICAL: The connectionGraph includes orchestration-calls edges when one orchestration calls/starts another (Call Orchestration or Start Orchestration). ' +
+                              'Orchestrations linked by orchestration-calls edges (directly or transitively) MUST be in the SAME group — do NOT create separate groups for caller and callee orchestrations. ' +
+                              'Example: If Orch-A calls Orch-B and Orch-B calls Orch-C, all three belong in ONE group with all their related schemas/maps/pipelines. ' +
+                              'Each group should follow: exactly ONE Receive Location → Receive Port → MessageBox → Orchestration(s) → Send Port(s). ' +
+                              'A single Receive Port can contain multiple Receive Locations — each Receive Location becomes its own flow group. ' +
+                              'Transitively connected artifacts (A→B→C in the graph) belong in the SAME group. ' +
+                              'If there are N receive locations, expect at least N flow groups. ' +
+                              'If receiveLocationCount is 0, DO NOT return empty groups: use fallback grouping in this order — orchestration-root grouping (one group per connected orchestration cluster based on orchestration-calls edges), then trigger-capability grouping, then connected-component grouping. ' +
+                              'Only mark artifacts ungrouped if truly isolated. For fallback groups, use entryPoint types such as orchestration, trigger, adapter, or internal-entry (not receive-location). ' +
+                              'Proceed with your workflow using the detected flow groups.',
                     })
                 ),
             ]);
@@ -1501,12 +1516,17 @@ class StoreFlowGroupsTool implements vscode.LanguageModelTool<StoreFlowGroupsInp
         }
 
         // Enforce group independence for testing: reject group sets that introduce
-        // cross-group runtime/design dependencies. Shared artifacts (canonical schemas,
-        // binding files, common code) may be used by several groups.
+        // cross-group runtime/design dependencies. Shared BizTalk artifacts (canonical
+        // schemas, binding files, common code) may be used by several groups.
+        const isBizTalk = ConfigurationService.getInstance().isBizTalkSource();
         const sharedArtifactIds = new Set(
-            (input.sharedArtifactIds ?? []).filter((id) => inventoryArtifactIds.has(id))
+            isBizTalk
+                ? (input.sharedArtifactIds ?? []).filter((id) => inventoryArtifactIds.has(id))
+                : []
         );
-        const undeclaredShared = findUndeclaredSharedArtifacts(input.groups, sharedArtifactIds);
+        const undeclaredShared = isBizTalk
+            ? findUndeclaredSharedArtifacts(input.groups, sharedArtifactIds)
+            : [];
         if (undeclaredShared.length > 0) {
             return new vscode.LanguageModelToolResult([
                 new vscode.LanguageModelTextPart(
@@ -1530,7 +1550,11 @@ class StoreFlowGroupsTool implements vscode.LanguageModelTool<StoreFlowGroupsInp
             return new vscode.LanguageModelToolResult([
                 new vscode.LanguageModelTextPart(
                     JSON.stringify({
-                        error: 'Group independence validation failed: one or more groups depend on artifacts in another group. Groups must be independently testable. Merge groups only when their orchestrations call each other; otherwise list the depended-on artifacts (e.g. canonical schemas, binding files, common code) in sharedArtifactIds and in the artifactIds of every group that uses them.',
+                        error:
+                            'Group independence validation failed: one or more groups depend on artifacts in another group. Groups must be independently testable. ' +
+                            (isBizTalk
+                                ? 'Merge groups only when their orchestrations call each other; otherwise list the depended-on artifacts (e.g. canonical schemas, binding files, common code) in sharedArtifactIds and in the artifactIds of every group that uses them.'
+                                : 'Merge dependent artifacts into the same group or move shared dependencies to external mocks/stubs.'),
                         dependencyCount: crossGroupDependencies.length,
                         dependencies: crossGroupDependencies.slice(0, 12),
                     })
@@ -1573,9 +1597,8 @@ class StoreFlowGroupsTool implements vscode.LanguageModelTool<StoreFlowGroupsInp
             const extensionUri =
                 vscode.extensions.getExtension('logicapps-migration-agent')?.extensionUri ??
                 vscode.Uri.file(__dirname);
-            const missingProjects = detectFlowGroups(parsedArtifacts).missingProjects ?? [];
 
-            // Store flow groups (replacing earlier ones) and show the flow group selector
+            // Store flow groups and show the flow group selector
             await SourceFlowVisualizer.applyFlowGroups(
                 {
                     groups: input.groups.map((g) => ({
@@ -1586,15 +1609,19 @@ class StoreFlowGroupsTool implements vscode.LanguageModelTool<StoreFlowGroupsInp
                         artifactIds: g.artifactIds,
                         entryPoint: g.entryPoint as FlowGroup['entryPoint'],
                         exitPoints: g.exitPoints as FlowGroup['exitPoints'],
-                        ...(g.endpointNames && g.endpointNames.length > 0
+                        ...(isBizTalk && g.endpointNames && g.endpointNames.length > 0
                             ? { endpointNames: g.endpointNames }
                             : {}),
                     })),
                     ungroupedArtifactIds: input.ungroupedArtifactIds ?? [],
-                    sharedArtifactIds: [...sharedArtifactIds],
-                    missingProjects,
                     explanation: input.explanation ?? '',
-                    detectionMode: 'copilot',
+                    ...(isBizTalk
+                        ? {
+                              sharedArtifactIds: [...sharedArtifactIds],
+                              missingProjects: findMissingProjectReferences(parsedArtifacts),
+                              detectionMode: 'copilot' as const,
+                          }
+                        : {}),
                 },
                 extensionUri
             );
@@ -2224,7 +2251,10 @@ class DiscoveryFinalizeTool implements vscode.LanguageModelTool<DiscoveryFinaliz
             // and shared artifacts used by later analyses)
             const flowGroupsResult = discoveryCacheService.getFlowGroups();
             if (flowGroupsResult) {
-                SourceFlowVisualizer.setStaticCachedFlowGroups(flowGroupsResult, true);
+                SourceFlowVisualizer.setStaticCachedFlowGroups(
+                    flowGroupsResult,
+                    ConfigurationService.getInstance().isBizTalkSource()
+                );
             }
 
             // Open the webview with the assembled result
@@ -4280,42 +4310,6 @@ class ConversionStoreTaskPlanTool implements vscode.LanguageModelTool<Conversion
                 ]);
             }
 
-            // Traceability: tasks must reference discovered source artifacts (names resolve to IDs)
-            const inventoryArtifacts: TraceableArtifact[] = (
-                await InventoryService.getInstance().getAllParsedArtifacts()
-            ).map((a) => ({ id: a.id, name: a.name, type: a.type, sourcePath: a.sourcePath }));
-            const flowArtifactIds = new Set(
-                SourceFlowVisualizer.getStaticCachedFlowGroups()?.groups.find(
-                    (g) => g.id === flowId
-                )?.artifactIds ?? []
-            );
-            const flowArtifacts = inventoryArtifacts.filter((a) => flowArtifactIds.has(a.id));
-            const artifactCheck =
-                inventoryArtifacts.length > 0
-                    ? checkTaskArtifacts(tasks, flowArtifacts, inventoryArtifacts)
-                    : undefined;
-            if (artifactCheck && artifactCheck.unknownReferences.length > 0) {
-                logger.warn(
-                    `[LMTool] migration_conversion_storeTaskPlan: REJECTED — unknown artifactIds: ${artifactCheck.unknownReferences.map((r) => r.reference).join(', ')}`
-                );
-                return new vscode.LanguageModelToolResult([
-                    new vscode.LanguageModelTextPart(
-                        JSON.stringify({
-                            error:
-                                'REJECTED: task artifactIds must be IDs (or unique names) of discovered source artifacts so users can trace generated files back to the source. ' +
-                                'Fix the unknown references and re-submit the task plan.',
-                            unknownReferences: artifactCheck.unknownReferences.slice(0, 20),
-                            flowArtifacts: flowArtifacts
-                                .slice(0, 60)
-                                .map((a) => ({ id: a.id, name: a.name, type: a.type })),
-                        })
-                    ),
-                ]);
-            }
-            const resolvedArtifactIds = new Map(
-                (artifactCheck?.tasks ?? []).map((t) => [t.id, t.artifactIds])
-            );
-
             const summarizeForCard = (text: string): string => {
                 const normalized = text.replace(/\s+/g, ' ').trim();
                 if (!normalized) {
@@ -4389,7 +4383,7 @@ class ConversionStoreTaskPlanTool implements vscode.LanguageModelTool<Conversion
                     dependsOn: t.dependsOn || [],
                     order: t.order,
                     status: 'pending' as const,
-                    artifactIds: resolvedArtifactIds.get(t.id) ?? t.artifactIds,
+                    artifactIds: t.artifactIds,
                     estimatedMinutes: t.estimatedMinutes,
                     optional:
                         t.type === 'cloud-deploy-test' ||
@@ -4474,16 +4468,6 @@ class ConversionStoreTaskPlanTool implements vscode.LanguageModelTool<Conversion
                         taskCount: tasks.length,
                         tasks: tasks.map((t) => ({ id: t.id, name: t.name, order: t.order })),
                         message: `Conversion task plan stored with ${tasks.length} tasks. The tasks are now visible in the Conversion webview. You can proceed to execute tasks when the user asks.`,
-                        ...(artifactCheck && artifactCheck.uncoveredArtifacts.length > 0
-                            ? {
-                                  traceabilityWarning:
-                                      'These flow artifacts are not listed in any task artifactIds, so users cannot see which task converts them. ' +
-                                      'Re-store the task plan with the artifactIds of the tasks that convert or implement them; artifacts that need no conversion can stay unlisted.',
-                                  uncoveredArtifacts: artifactCheck.uncoveredArtifacts
-                                      .slice(0, 30)
-                                      .map((a) => ({ id: a.id, name: a.name, type: a.type })),
-                              }
-                            : {}),
                     })
                 ),
             ]);
@@ -4512,133 +4496,7 @@ class ConversionStoreTaskPlanTool implements vscode.LanguageModelTool<Conversion
     }
 }
 
-// --------------- migration_lookupMapping ---------------
-
-interface LookupMappingInput {
-    /** Components to look up, e.g. "FILE adapter, XMLReceive, Call Orchestration" */
-    query: string;
-    maxResults?: number;
-}
-
-/**
- * Read the mapping skill for the current platform: the provisioned workspace copy
- * (which includes team overrides) first, then the bundled resource.
- */
-function readMappingSkill(): { markdown: string; source: string } | undefined {
-    const platform = (StateManager.getInstance().getState().sourcePlatform || 'biztalk')
-        .toString()
-        .toLowerCase();
-    const platformFolder = platform === 'mulesoft' || platform === 'tibco' ? platform : 'biztalk';
-    const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    const candidates = [
-        workspaceRoot
-            ? path.join(
-                  workspaceRoot,
-                  '.github',
-                  'skills',
-                  'source-to-logic-apps-mapping',
-                  'SKILL.md'
-              )
-            : undefined,
-        path.join(
-            __dirname,
-            '..',
-            'resources',
-            'skills',
-            'source-to-logic-apps-mapping',
-            platformFolder,
-            'SKILL.md'
-        ),
-    ];
-    for (const candidate of candidates) {
-        if (candidate && fs.existsSync(candidate)) {
-            return { markdown: fs.readFileSync(candidate, 'utf-8'), source: candidate };
-        }
-    }
-    return undefined;
-}
-
-/**
- * migration_lookupMapping — Return only the rows of the `source-to-logic-apps-mapping`
- * skill that mention the given components, instead of loading the whole skill.
- */
-class LookupMappingTool implements vscode.LanguageModelTool<LookupMappingInput> {
-    async invoke(
-        options: vscode.LanguageModelToolInvocationOptions<LookupMappingInput>,
-        _token: vscode.CancellationToken
-    ): Promise<vscode.LanguageModelToolResult> {
-        const query = (options.input.query || '').trim();
-        if (!query) {
-            return new vscode.LanguageModelToolResult([
-                new vscode.LanguageModelTextPart(JSON.stringify({ error: 'query is required' })),
-            ]);
-        }
-        const skill = readMappingSkill();
-        if (!skill) {
-            return new vscode.LanguageModelToolResult([
-                new vscode.LanguageModelTextPart(
-                    JSON.stringify({
-                        error: 'Mapping skill not found. Read .github/skills/source-to-logic-apps-mapping/SKILL.md instead.',
-                    })
-                ),
-            ]);
-        }
-        const limit = Math.min(Math.max(Math.trunc(options.input.maxResults ?? 25), 1), 60);
-        const matches = searchMappingSkill(skill.markdown, query, limit);
-        return new vscode.LanguageModelToolResult([
-            new vscode.LanguageModelTextPart(
-                JSON.stringify({
-                    query,
-                    matchCount: matches.length,
-                    matches,
-                    instructions:
-                        matches.length > 0
-                            ? 'These rows come from the authoritative source-to-logic-apps-mapping skill. Use them for azureEquivalent, connector, service provider ID and operation decisions. Look up any component that is not covered with its adapter, shape or connector name.'
-                            : 'No mapping rows matched. Retry with the adapter, shape or connector name (for example "WCF-SQL" or "Construct Message"), or read .github/skills/source-to-logic-apps-mapping/SKILL.md.',
-                })
-            ),
-        ]);
-    }
-
-    async prepareInvocation(
-        options: vscode.LanguageModelToolInvocationPrepareOptions<LookupMappingInput>,
-        _token: vscode.CancellationToken
-    ): Promise<vscode.PreparedToolInvocation | undefined> {
-        return { invocationMessage: `Looking up Logic Apps mappings for: ${options.input.query}` };
-    }
-}
-
 // --------------- migration_conversion_storeTaskOutput ---------------
-
-/**
- * Keep `TRACEABILITY.md` in the generated project (out/<flow>/) mapping source artifacts
- * to the tasks that implement them and the files those tasks generated.
- */
-async function writeTraceabilityFile(plan: ConversionTaskPlan): Promise<void> {
-    const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    if (!workspaceRoot) {
-        return;
-    }
-    const projectDir = path.join(
-        workspaceRoot,
-        'out',
-        toOutputProjectName(plan.flowName || plan.flowId)
-    );
-    if (!fs.existsSync(projectDir)) {
-        return;
-    }
-    const artifacts = new Map(
-        (await InventoryService.getInstance().getAllParsedArtifacts()).map((a) => [
-            a.id,
-            { id: a.id, name: a.name, type: a.type, sourcePath: a.sourcePath },
-        ])
-    );
-    await fs.promises.writeFile(
-        path.join(projectDir, 'TRACEABILITY.md'),
-        renderTraceabilityMarkdown(plan, (id) => artifacts.get(id)),
-        'utf-8'
-    );
-}
 
 class ConversionStoreTaskOutputTool implements vscode.LanguageModelTool<ConversionStoreTaskOutputInput> {
     async invoke(
@@ -5004,31 +4862,6 @@ class ConversionStoreTaskOutputTool implements vscode.LanguageModelTool<Conversi
             }
         }
 
-        // Enforce re-runnable automated tests: generated under Tests/ and executed with dotnet test
-        if (task && (task.type === 'generate-tests' || task.type === 'generate-automated-tests')) {
-            const normalizedGeneratedFiles = (generatedFiles || []).map((f) =>
-                (f || '').replace(/\\/g, '/').toLowerCase()
-            );
-            const hasTestFiles = normalizedGeneratedFiles.some(
-                (f) => f.includes('/tests/') || f.startsWith('tests/')
-            );
-            if (!hasTestFiles || !summaryLower.includes('dotnet test')) {
-                logger.warn(
-                    `[LMTool] migration_conversion_storeTaskOutput: REJECTED generate-tests — test files or dotnet test results missing`
-                );
-                logTaskRejected('tests-not-run');
-                return new vscode.LanguageModelToolResult([
-                    new vscode.LanguageModelTextPart(
-                        JSON.stringify({
-                            error:
-                                'REJECTED: Automated test generation is complete only when the generated test files under {outputProjectRoot}/Tests/ are listed in generatedFiles ' +
-                                'and `dotnet test` was run and passed. Follow skill `automated-test-generation` and report the dotnet test pass/fail counts in the summary.',
-                        })
-                    ),
-                ]);
-            }
-        }
-
         // Enforce local black box testing completeness — BLACKBOX-TEST-REPORT.md is mandatory
         // Also reject agent self-skips: this task requires user-provided test data via folder picker.
         if (task && task.type === 'local-blackbox-test') {
@@ -5107,14 +4940,6 @@ class ConversionStoreTaskOutputTool implements vscode.LanguageModelTool<Conversi
             const taskPlan2 = conversionService.getTaskPlan(flowId);
             const updatedTask = taskPlan2?.tasks.find((t) => t.id === taskId);
             const actualStatus = updatedTask?.status || 'completed';
-
-            if (taskPlan2) {
-                await writeTraceabilityFile(taskPlan2).catch((traceError) =>
-                    logger.debug(
-                        `[LMTool] Failed to update TRACEABILITY.md: ${traceError instanceof Error ? traceError.message : String(traceError)}`
-                    )
-                );
-            }
 
             logger.debug(
                 `[LMTool] migration_conversion_storeTaskOutput: stored output for task "${taskId}" in flow "${flowId}" (status: ${actualStatus})`
@@ -5495,7 +5320,6 @@ export function registerMigrationLMTools(context: vscode.ExtensionContext): vsco
     disposables.push(
         vscode.lm.registerTool('migration_getDiscoveryAnalysis', new GetDiscoveryAnalysisTool())
     );
-    disposables.push(vscode.lm.registerTool('migration_lookupMapping', new LookupMappingTool()));
 
     // Planning file tools (multi-file architecture)
     disposables.push(

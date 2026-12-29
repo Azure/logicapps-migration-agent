@@ -96,11 +96,16 @@ export class DiscoveryCacheService {
 
     /**
      * Store flow groups (from initial detection or re-detection).
-     * Groups keep the analysis, planning and conversion progress saved under the same flow ID.
+     * Sets all flows to `discovered: false` unless they already have analysis on disk.
+     * With `keepProgress`, groups also keep the planning and conversion progress saved under
+     * the same flow ID.
      */
-    public async storeFlowGroups(flowGroupsResult: FlowGroupsResult): Promise<void> {
-        this.ensureLoaded();
-        const previous = new Map((this.flowGroupsCache?.groups ?? []).map((g) => [g.id, g]));
+    public async storeFlowGroups(
+        flowGroupsResult: FlowGroupsResult,
+        keepProgress = false
+    ): Promise<void> {
+        const earlierGroups = keepProgress ? (this.getFlowGroups()?.groups ?? []) : [];
+        const previous = new Map(earlierGroups.map((g) => [g.id, g]));
         const discoveryGroups: DiscoveryFlowGroup[] = flowGroupsResult.groups.map((g) => {
             const earlier = previous.get(g.id);
             return {
@@ -113,7 +118,9 @@ export class DiscoveryCacheService {
         });
 
         this.flowGroupsCache = { ...flowGroupsResult, groups: discoveryGroups };
-        this.reconcileFlowStates();
+        if (keepProgress) {
+            this.reconcileFlowStates();
+        }
 
         await this.saveFlowGroupsToDisk();
         this.logger.debug(`[DiscoveryCache] Stored ${discoveryGroups.length} flow groups`);
