@@ -404,14 +404,19 @@ function readBinding(artifact: ParsedArtifact): BindingModel {
 
 /**
  * Orchestrations and maps an orchestration uses. The parser lists them at any nesting level; the
- * actions cover inventories saved by earlier versions.
+ * actions cover inventories saved by earlier versions. Partner ports link orchestrations like calls.
  */
 export function orchestrationReferences(orchestration: ParsedArtifact): {
     calls: string[];
+    callers: string[];
     maps: string[];
 } {
     const extension = biztalkExtension(orchestration);
-    const calls = new Set(asStringArray(extension.calledOrchestrations));
+    const calls = new Set([
+        ...asStringArray(extension.calledOrchestrations),
+        ...asStringArray(extension.sendsToOrchestrations),
+    ]);
+    const callers = asStringArray(extension.receivesFromOrchestrations);
     const maps = new Set(asStringArray(extension.usedMaps));
     const add = (target: Set<string>, value: unknown) => {
         const reference = asString(value);
@@ -428,7 +433,7 @@ export function orchestrationReferences(orchestration: ParsedArtifact): {
         add(maps, node.mapReference);
         add(maps, node.mapTypeName);
     });
-    return { calls: [...calls], maps: [...maps] };
+    return { calls: [...calls], callers, maps: [...maps] };
 }
 
 /** Schemas a pipeline names in its component settings (`DocumentSpecNames`, `EnvelopeSpecName`…). */
@@ -558,7 +563,7 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
         }
     }
 
-    // ── Call chains: union roots that call or start each other (exact names only) ──
+    // ── Call chains: union roots that call, start or send directly to each other (exact names) ──
     const parent = new Map(roots.map((root) => [root.id, root.id]));
     const find = (id: string): string => {
         let current = id;
@@ -591,14 +596,18 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
     const calledRoots = new Set<string>();
 
     for (const root of roots) {
-        const { calls, maps } = orchestrationReferences(root);
-        for (const target of calls) {
-            for (const callee of index.find(target, ROOT_TYPES, root)) {
-                if (callee.id !== root.id && parent.has(callee.id)) {
-                    union(root.id, callee.id);
-                    calledRoots.add(callee.id);
-                }
-            }
+        const { calls, callers, maps } = orchestrationReferences(root);
+        const linkedRoots = (references: string[]) =>
+            references
+                .flatMap((reference) => index.find(reference, ROOT_TYPES, root))
+                .filter(({ id }) => id !== root.id && parent.has(id));
+        for (const callee of linkedRoots(calls)) {
+            union(root.id, callee.id);
+            calledRoots.add(callee.id);
+        }
+        for (const caller of linkedRoots(callers)) {
+            union(root.id, caller.id);
+            calledRoots.add(root.id);
         }
         for (const reference of maps) {
             for (const map of index.find(reference, MAP_TYPES, root)) {
@@ -975,7 +984,7 @@ function explain(details: {
     const sentences = [
         `Grouped ${details.artifactCount} artifacts deterministically into ${details.groups.length} flow(s): ` +
             `${details.groups.length - details.routes} built from ${details.rootCount} orchestration(s) ` +
-            `joined only by Call/Start Orchestration chains, and ${details.routes} messaging-only route(s).`,
+            `joined only when they call, start or send directly to each other, and ${details.routes} messaging-only route(s).`,
         `Maps, schemas, pipelines, ports and projects belong to the flows that reference them; ` +
             `${details.sharedCount} artifact(s) used by several flows are shared and listed in each of them.`,
     ];

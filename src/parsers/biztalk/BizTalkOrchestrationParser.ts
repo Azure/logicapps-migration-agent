@@ -310,9 +310,22 @@ export class BizTalkOrchestrationParser extends AbstractParser implements IArtif
                     .filter((value): value is string => !!value)
             ),
         ];
+        const ownNames = ofType('ServiceDeclaration').map(
+            (el) => `${namespace}.${this.getElementName(el, '')}`
+        );
+        // The port that owns the binding names its own orchestration, so only others are partners
+        const partnersOf = (portModifier: string) =>
+            valuesOf(
+                ofType('PortDeclaration')
+                    .filter((el) => this.getPropertyValue(el, 'PortModifier') === portModifier)
+                    .flatMap((el) => this.findChildrenByType(el, 'DirectBindingAttribute')),
+                'PartnerService'
+            ).filter((name) => !ownNames.includes(name));
 
         return {
             orchestrations: valuesOf(ofType('Call', 'Exec'), 'Invokee', 'TypeName'),
+            sendsTo: partnersOf('Uses'),
+            receivesFrom: partnersOf('Implements'),
             maps: valuesOf(ofType('Transform'), 'ClassName'),
             multiPartTypes: ofType('MultipartMessageType').map((el) => ({
                 name: `${namespace}.${this.getElementName(el, '')}`,
@@ -1227,6 +1240,8 @@ export class BizTalkOrchestrationParser extends AbstractParser implements IArtif
                         .map((m) => m.messageTypeName)
                         .filter((t) => t && t !== 'System.Xml.XmlDocument'),
                     calledOrchestrations: orchInfo.references.orchestrations,
+                    sendsToOrchestrations: orchInfo.references.sendsTo,
+                    receivesFromOrchestrations: orchInfo.references.receivesFrom,
                     usedMaps: orchInfo.references.maps,
                     multiPartTypes: orchInfo.references.multiPartTypes,
                     hasShapes: orchInfo.references.hasShapes,

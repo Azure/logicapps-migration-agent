@@ -705,12 +705,13 @@ export class LLMFlowGenerator {
         }
 
         // ── Connection Type 6: Orchestration-to-orchestration calls ──
-        // Detect Call Orchestration / Start Orchestration shapes at any nesting level
+        // Detect calls, starts and ports bound directly to another orchestration
         for (const a of artifacts) {
             if (a.type !== 'orchestration') {
                 continue;
             }
-            for (const targetOrchName of orchestrationReferences(a).calls) {
+            const { calls, callers } = orchestrationReferences(a);
+            for (const linkedName of [...calls, ...callers]) {
                 for (const other of artifacts) {
                     if (other.id === a.id || other.type !== 'orchestration') {
                         continue;
@@ -719,16 +720,17 @@ export class LLMFlowGenerator {
                     // ("Order" vs "OrderStatus") create false call chains.
                     const otherName = other.name;
                     if (
-                        targetOrchName === otherName ||
-                        targetOrchName.endsWith('.' + otherName) ||
-                        targetOrchName.endsWith('/' + otherName) ||
-                        otherName.endsWith('.' + targetOrchName)
+                        linkedName === otherName ||
+                        linkedName.endsWith('.' + otherName) ||
+                        linkedName.endsWith('/' + otherName) ||
+                        otherName.endsWith('.' + linkedName)
                     ) {
+                        const [from, to] = calls.includes(linkedName) ? [a, other] : [other, a];
                         connections.push({
-                            fromId: a.id,
-                            toId: other.id,
+                            fromId: from.id,
+                            toId: to.id,
                             type: 'orchestration-calls',
-                            evidence: `Orchestration "${a.name}" calls orchestration "${other.name}" ("${targetOrchName}")`,
+                            evidence: `Orchestration "${from.name}" calls or sends to orchestration "${to.name}" ("${linkedName}")`,
                         });
                     }
                 }

@@ -628,6 +628,42 @@ describe('Deterministic flow grouping of BizTalk source files', () => {
         });
     }
 
+    it('joins orchestrations whose ports are bound directly to each other', async () => {
+        const port = (modifier: string, type: string, partner: string) =>
+            shape(
+                'PortDeclaration',
+                { PortModifier: modifier, Name: 'Port_1' },
+                shape('DirectBindingAttribute', {
+                    PartnerPort: 'Port_1',
+                    PartnerService: partner,
+                    DirectBindingType: type,
+                })
+            );
+        const orchestration = (name: string, ports = '') =>
+            odx('Contoso', name, { messages: ports, body: expression });
+        const flows = await groupFiles({
+            // Either end can name the other one; the owner of the binding names itself
+            'Archive.odx': orchestration(
+                'Archive',
+                port('Implements', 'PartnerPort', 'Contoso.Order')
+            ),
+            'Cancel.odx': orchestration(
+                'Cancel',
+                port('Implements', 'PartnerPort', 'Contoso.Cancel')
+            ),
+            'Order.odx': orchestration(
+                'Order',
+                port('Uses', 'PartnerPort', 'Contoso.Order') +
+                    port('Uses', 'PartnerPort', 'Contoso.Cancel')
+            ),
+            'Report.odx': orchestration('Report', port('Implements', 'MessageBox', '')),
+        });
+        assert.deepEqual(flows, {
+            'flow-order': ['Archive.odx', 'Cancel.odx', 'Order.odx'],
+            'flow-report': ['Report.odx'],
+        });
+    });
+
     it('adds the schemas of multi-part messages and pipelines with their imports', async () => {
         const reference = (location: string) =>
             `<xs:annotation><xs:appinfo><b:imports><b:namespace prefix="p" uri="urn:p" location="${location}" /></b:imports></xs:appinfo></xs:annotation>`;

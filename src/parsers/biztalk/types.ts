@@ -652,6 +652,12 @@ export interface BizTalkOrchestrationReferences {
     /** Orchestrations called or started */
     readonly orchestrations: readonly string[];
 
+    /** Orchestrations this one sends messages to directly, through partner ports */
+    readonly sendsTo: readonly string[];
+
+    /** Orchestrations that send messages to this one directly, through partner ports */
+    readonly receivesFrom: readonly string[];
+
     /** Maps used by Transform shapes */
     readonly maps: readonly string[];
 

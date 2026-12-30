@@ -14,7 +14,7 @@ description: Rules for detecting and grouping BizTalk artifacts into logical flo
 ## 1. Grouping Strategy
 
 - **Start from `proposedGroups`** returned by `migration_detectFlowGroups`. They are computed from Call/Start Orchestration chains, map and message-type references, orchestration port bindings and send-port subscription filters, so the same source always yields the same groups. Keep each proposed `id`, `artifactIds`, `endpointNames`, `entryPoint` and `exitPoints`; improve only `name` and `description`.
-- **Orchestration call chains define a flow**: orchestrations linked by `orchestration-calls` edges (Call or Start Orchestration, directly or transitively) MUST be in the SAME group.
+- **Orchestration call chains define a flow**: orchestrations linked by `orchestration-calls` edges, directly or transitively, MUST be in the SAME group. An edge is a Call or Start Orchestration, or a port bound directly to the other orchestration.
 - **Receive locations that feed the same orchestration** belong to that orchestration's group. Do NOT create one group per receive location.
 - **Messaging-only routes**: a receive port routed to send ports by a subscription filter (`BTS.ReceivePortName == …`) without an orchestration is its own group.
 - **Shared artifacts do not merge flows**: artifacts used by more than one flow — canonical/common schemas (e.g. a canonical data model project), common pipelines or helper code, and binding files that hold the ports of several flows — go in `sharedArtifactIds` AND in the `artifactIds` of every group that uses them.
