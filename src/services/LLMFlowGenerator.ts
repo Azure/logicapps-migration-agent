@@ -10,7 +10,11 @@
  */
 
 import { ParsedArtifact } from '../stages/discovery/types';
-import { orchestrationReferences, simpleName } from '../stages/discovery/FlowGroupDetector';
+import {
+    importedSchemaReferences,
+    orchestrationReferences,
+    simpleName,
+} from '../stages/discovery/FlowGroupDetector';
 import { isBizTalkPlatform } from '../types/platforms';
 
 /**
@@ -185,6 +189,7 @@ export interface ArtifactConnection {
         | 'message-type-subscription'
         | 'map-source-schema'
         | 'map-target-schema'
+        | 'schema-reference'
         | 'orchestration-uses-map'
         | 'orchestration-calls'
         | 'shared-namespace'
@@ -206,11 +211,11 @@ function isBizTalkArtifact(artifact: ParsedArtifact): boolean {
 }
 
 /**
- * Whether a map's schema reference names a schema. BizTalk references are compared by exact
+ * Whether an artifact's schema reference names a schema. BizTalk references are compared by exact
  * name, because substring matches link "Order" to "PurchaseOrder".
  */
-function referencesSchema(map: ParsedArtifact, reference: string, schemaKey: string): boolean {
-    return isBizTalkArtifact(map)
+function referencesSchema(from: ParsedArtifact, reference: string, schemaKey: string): boolean {
+    return isBizTalkArtifact(from)
         ? simpleName(reference) === simpleName(schemaKey)
         : reference.includes(schemaKey) || schemaKey.includes(reference.replace(/.*\//, ''));
 }
@@ -590,6 +595,26 @@ export class LLMFlowGenerator {
                                         });
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── Connection Type 2b: BizTalk schemas using other schemas, such as property schemas ──
+        for (const a of artifacts.filter(isBizTalkArtifact)) {
+            for (const reference of importedSchemaReferences(a)) {
+                for (const [schemaKey, schemaArtifactIds] of artifactsBySchema) {
+                    if (referencesSchema(a, reference, schemaKey)) {
+                        for (const saId of schemaArtifactIds) {
+                            if (saId !== a.id) {
+                                connections.push({
+                                    fromId: a.id,
+                                    toId: saId,
+                                    type: 'schema-reference',
+                                    evidence: `Schema uses schema "${reference}" defined in this artifact`,
+                                });
                             }
                         }
                     }

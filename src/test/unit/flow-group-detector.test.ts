@@ -360,6 +360,28 @@ describe('Deterministic flow group detection', () => {
         assert.deepEqual(edges, ['s-po->m-po']);
     });
 
+    it('links schemas to the property schemas they use', () => {
+        const schema = (id: string, name: string, propertySchemas: string[] = []) =>
+            artifact(id, name, 'schema', `Schemas/${name}.xsd`, {
+                schemas: [
+                    {
+                        id,
+                        name,
+                        targetNamespace: id,
+                        sourceMapping: { biztalk: { propertySchemas } },
+                    },
+                ],
+            });
+        const edges = LLMFlowGenerator.getInstance()
+            .buildArtifactConnectionGraph([
+                schema('s-input', 'Input', ['.\\InputProperties.xsd']),
+                schema('s-properties', 'InputProperties'),
+                schema('s-other', 'Properties'),
+            ])
+            .connections.map((c) => `${c.fromId}->${c.toId} ${c.type}`);
+        assert.deepEqual(edges, ['s-input->s-properties schema-reference']);
+    });
+
     it('matches project references written with either path separator', () => {
         const references = [
             `${appRoot}/Cdm/Cdm.btproj`,

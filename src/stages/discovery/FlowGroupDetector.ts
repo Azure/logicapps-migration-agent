@@ -445,7 +445,7 @@ function pipelineSchemaReferences(pipeline: ParsedArtifact): string[] {
 }
 
 /** Schemas a schema imports, includes or promotes properties to. */
-function importedSchemaReferences(schema: ParsedArtifact): string[] {
+export function importedSchemaReferences(schema: ParsedArtifact): string[] {
     return objectsOf(schema.ir?.schemas).flatMap((entry) => [
         ...asStringArray(entry.imports),
         ...asStringArray(asObject(asObject(entry.sourceMapping)?.biztalk)?.propertySchemas),
