@@ -123,22 +123,27 @@ export class BizTalkBindingsParser extends AbstractParser implements IArtifactPa
             return true;
         }
 
-        return false;
+        // Ports and orchestration bindings are often kept in separate files with any name
+        return this.startsWithBindingInfo(filePath);
     }
 
     /**
-     * Additional check by reading file content for BindingInfo root element.
-     * Called when canParse returns false but we want to double-check.
+     * Look for the BindingInfo root element at the start of a file.
      */
-    public async canParseByContent(filePath: string): Promise<boolean> {
-        if (!filePath.toLowerCase().endsWith('.xml')) {
-            return false;
-        }
-
+    private startsWithBindingInfo(filePath: string): boolean {
         try {
-            const content = await fs.promises.readFile(filePath, 'utf-8');
-            // Quick check without full XML parsing
-            return content.includes('<BindingInfo') && content.includes('xmlns');
+            const file = fs.openSync(filePath, 'r');
+            try {
+                const start = Buffer.alloc(1024);
+                const length = fs.readSync(file, start, 0, start.length, 0);
+                // Without null bytes, UTF-16 files can be searched as well
+                return start
+                    .toString('latin1', 0, length)
+                    .replace(/\0/g, '')
+                    .includes('<BindingInfo');
+            } finally {
+                fs.closeSync(file);
+            }
         } catch {
             return false;
         }

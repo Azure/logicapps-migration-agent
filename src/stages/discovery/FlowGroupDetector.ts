@@ -175,6 +175,21 @@ function visitObjects(value: unknown, visit: (node: JsonObject) => void, depth =
     }
 }
 
+/** The candidates whose files are the fewest folders away from an artifact. */
+function closestTo<T>(
+    from: ParsedArtifact,
+    candidates: readonly T[],
+    artifactOf: (candidate: T) => ParsedArtifact
+): T[] {
+    const distance = (candidate: T) =>
+        path
+            .relative(path.dirname(artifactPath(from)), artifactPath(artifactOf(candidate)))
+            .split(path.sep)
+            .filter((segment) => segment === '..').length;
+    const closest = Math.min(...candidates.map(distance));
+    return candidates.filter((candidate) => distance(candidate) === closest);
+}
+
 // =============================================================================
 // Artifact lookup by referenced type/file name
 // =============================================================================
@@ -249,13 +264,7 @@ class ArtifactIndex {
             exact.length > 0
                 ? exact
                 : this.disambiguate(reference, ofType(this.entries.get(simpleName(reference))));
-        const distance = (candidate: ParsedArtifact) =>
-            path
-                .relative(path.dirname(artifactPath(from)), artifactPath(candidate))
-                .split(path.sep)
-                .filter((segment) => segment === '..').length;
-        const closest = Math.min(...candidates.map(distance));
-        return candidates.filter((candidate) => distance(candidate) === closest);
+        return closestTo(from, candidates, (candidate) => candidate);
     }
 
     /** Prefer candidates whose folders match the namespace of a qualified reference. */
@@ -477,9 +486,10 @@ interface Cluster {
     members: Set<string>;
     bindings: Set<string>;
     receiveLocations: Map<string, string | undefined>;
-    receivePorts: Set<string>;
+    /** Names of receive ports and send port groups by binding file and port */
+    receivePorts: Map<string, string>;
+    sendGroups: Map<string, string>;
     sendPorts: Map<string, string | undefined>;
-    sendGroups: Set<string>;
 }
 
 function newCluster(key: string, roots: ParsedArtifact[], routePort?: string): Cluster {
@@ -491,9 +501,9 @@ function newCluster(key: string, roots: ParsedArtifact[], routePort?: string): C
         members: new Set(),
         bindings: new Set(),
         receiveLocations: new Map(),
-        receivePorts: new Set(),
+        receivePorts: new Map(),
+        sendGroups: new Map(),
         sendPorts: new Map(),
-        sendGroups: new Set(),
     };
 }
 
@@ -647,111 +657,94 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
     const bindings = sorted
         .filter((artifact) => artifact.type === 'binding')
         .map((artifact) => readBinding(artifact));
-    const attributedReceivePorts = new Set<string>();
-    const attributedSendPorts = new Set<string>();
-    const attributePort = (cluster: Cluster, binding: BindingModel, portName: string) => {
-        cluster.bindings.add(binding.artifact.id);
-        const receive = binding.receivePorts.get(portName);
-        if (receive) {
-            cluster.receivePorts.add(receive.port);
-            attributedReceivePorts.add(`${binding.artifact.id}:${receive.port}`);
-            for (const location of receive.locations) {
-                cluster.receiveLocations.set(location.name, location.adapter);
-            }
-            for (const pipeline of receive.pipelines) {
-                index
-                    .find(pipeline, PIPELINE_TYPES, binding.artifact)
-                    .forEach((a) => cluster.seeds.add(a.id));
-            }
-            for (const map of receive.maps) {
-                index
-                    .find(map, MAP_TYPES, binding.artifact)
-                    .forEach((a) => cluster.seeds.add(a.id));
-            }
-            return;
-        }
-        const send = binding.sendPorts.get(portName);
-        if (send) {
-            cluster.sendPorts.set(send.port, send.adapter);
-            attributedSendPorts.add(`${binding.artifact.id}:${send.port}`);
-            for (const pipeline of send.pipelines) {
-                index
-                    .find(pipeline, PIPELINE_TYPES, binding.artifact)
-                    .forEach((a) => cluster.seeds.add(a.id));
-            }
-            for (const map of send.maps) {
-                index
-                    .find(map, MAP_TYPES, binding.artifact)
-                    .forEach((a) => cluster.seeds.add(a.id));
-            }
-            return;
-        }
-        const group = binding.sendGroups.get(portName);
-        if (group) {
-            cluster.sendGroups.add(portName);
-            for (const member of group.members) {
-                if (binding.sendPorts.has(member)) {
+    const attributedPorts = new Set<string>();
+    const portKey = (binding: BindingModel, portName: string) =>
+        `${binding.artifact.id}:${portName}`;
+    /** Files that define a port: the same file, otherwise the closest ones. */
+    const definingBindings = (portName: string, from: BindingModel): BindingModel[] => {
+        const defines = (binding: BindingModel) =>
+            binding.receivePorts.has(portName) ||
+            binding.sendPorts.has(portName) ||
+            binding.sendGroups.has(portName);
+        return defines(from)
+            ? [from]
+            : closestTo(from.artifact, bindings.filter(defines), (binding) => binding.artifact);
+    };
+    const attributePort = (cluster: Cluster, from: BindingModel, portName: string) => {
+        cluster.bindings.add(from.artifact.id);
+        for (const binding of definingBindings(portName, from)) {
+            const key = portKey(binding, portName);
+            const receive = binding.receivePorts.get(portName);
+            const send = binding.sendPorts.get(portName);
+            cluster.bindings.add(binding.artifact.id);
+            attributedPorts.add(key);
+            if (receive) {
+                cluster.receivePorts.set(key, receive.port);
+                for (const location of receive.locations) {
+                    cluster.receiveLocations.set(location.name, location.adapter);
+                }
+            } else if (send) {
+                cluster.sendPorts.set(send.port, send.adapter);
+            } else if (!cluster.sendGroups.has(key)) {
+                cluster.sendGroups.set(key, portName);
+                for (const member of binding.sendGroups.get(portName)?.members ?? []) {
                     attributePort(cluster, binding, member);
                 }
             }
+            const port = receive ?? send;
+            for (const artifact of [
+                ...(port?.pipelines ?? []).flatMap((pipeline) =>
+                    index.find(pipeline, PIPELINE_TYPES, binding.artifact)
+                ),
+                ...(port?.maps ?? []).flatMap((map) =>
+                    index.find(map, MAP_TYPES, binding.artifact)
+                ),
+            ]) {
+                cluster.seeds.add(artifact.id);
+            }
         }
     };
 
-    const attributeSubscribers = (cluster: Cluster, binding: BindingModel) => {
-        for (const send of binding.sendPorts.values()) {
-            if (subscribedReceivePorts(send.filter).some((p) => cluster.receivePorts.has(p))) {
-                attributePort(cluster, binding, send.port);
-            }
-        }
-        for (const [name, group] of binding.sendGroups) {
-            if (subscribedReceivePorts(group.filter).some((p) => cluster.receivePorts.has(p))) {
-                attributePort(cluster, binding, name);
-            }
-        }
-    };
-
-    for (const binding of bindings) {
-        for (const orchestrationBinding of binding.orchestrationBindings) {
-            const [root] = index.find(
-                orchestrationBinding.orchestrationName,
-                ROOT_TYPES,
-                binding.artifact
-            );
-            const cluster = root && parent.has(root.id) ? clusterOfRoot(root.id) : undefined;
-            if (!cluster) {
-                continue;
-            }
-            for (const portName of orchestrationBinding.boundTo) {
+    // Send ports and groups that a filter subscribes to receive ports, in any binding file
+    const subscriptions = bindings.flatMap((binding) =>
+        [...binding.sendPorts, ...binding.sendGroups].map(([portName, { filter }]) => ({
+            binding,
+            portName,
+            receivePorts: subscribedReceivePorts(filter).flatMap((receivePort) =>
+                definingBindings(receivePort, binding).map((source) => portKey(source, receivePort))
+            ),
+        }))
+    );
+    const attributeSubscribers = (cluster: Cluster) => {
+        for (const { binding, portName, receivePorts } of subscriptions) {
+            if (receivePorts.some((key) => cluster.receivePorts.has(key))) {
                 attributePort(cluster, binding, portName);
             }
         }
-        for (const cluster of clusters) {
-            if (cluster.bindings.has(binding.artifact.id)) {
-                attributeSubscribers(cluster, binding);
+    };
+
+    for (const binding of bindings) {
+        for (const { orchestrationName, boundTo } of binding.orchestrationBindings) {
+            const [root] = index.find(orchestrationName, ROOT_TYPES, binding.artifact);
+            const cluster = root && parent.has(root.id) ? clusterOfRoot(root.id) : undefined;
+            if (cluster) {
+                boundTo.forEach((portName) => attributePort(cluster, binding, portName));
             }
         }
     }
+    clusters.forEach(attributeSubscribers);
 
     // ── Messaging-only routes: receive ports subscribed by send ports, no orchestration ──
+    const subscribed = new Set(subscriptions.flatMap(({ receivePorts }) => receivePorts));
     for (const binding of bindings) {
-        const subscribed = new Set<string>();
-        for (const send of binding.sendPorts.values()) {
-            subscribedReceivePorts(send.filter).forEach((port) => subscribed.add(port));
-        }
-        for (const group of binding.sendGroups.values()) {
-            subscribedReceivePorts(group.filter).forEach((port) => subscribed.add(port));
-        }
         for (const portName of [...binding.receivePorts.keys()].sort(byName)) {
-            if (
-                !subscribed.has(portName) ||
-                attributedReceivePorts.has(`${binding.artifact.id}:${portName}`)
-            ) {
-                continue;
+            const key = portKey(binding, portName);
+            if (subscribed.has(key) && !attributedPorts.has(key)) {
+                const route = newCluster(`route:${key}`, [], portName);
+                clusters.push(route);
+                attributePort(route, binding, portName);
+                attributeSubscribers(route);
             }
-            const route = newCluster(`route:${binding.artifact.id}:${portName}`, [], portName);
-            clusters.push(route);
-            attributePort(route, binding, portName);
-            attributeSubscribers(route, binding);
         }
     }
 
@@ -834,11 +827,8 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
         .map((artifact) => artifact.id);
 
     const unattributedPorts = bindings.flatMap((binding) => [
-        ...[...binding.receivePorts.keys()].filter(
-            (port) => !attributedReceivePorts.has(`${binding.artifact.id}:${port}`)
-        ),
-        ...[...binding.sendPorts.keys()].filter(
-            (port) => !attributedSendPorts.has(`${binding.artifact.id}:${port}`)
+        ...[...binding.receivePorts.keys(), ...binding.sendPorts.keys()].filter(
+            (port) => !attributedPorts.has(portKey(binding, port))
         ),
     ]);
     const missingProjects = findMissingProjectReferences(sorted);
@@ -902,9 +892,9 @@ function buildGroups(
         const endpointNames = [
             ...new Set([
                 ...receiveLocations,
-                ...cluster.receivePorts,
+                ...cluster.receivePorts.values(),
                 ...sendPorts,
-                ...cluster.sendGroups,
+                ...cluster.sendGroups.values(),
             ]),
         ].sort(byName);
 

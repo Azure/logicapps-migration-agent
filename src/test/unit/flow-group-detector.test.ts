@@ -546,8 +546,7 @@ describe('Deterministic flow grouping of BizTalk source files', () => {
     const binding = (orchestration: string, port: string, pipeline = 'Contoso.Receive') =>
         `<BindingInfo><ModuleRefCollection><ModuleRef Name="Contoso"><Services><Service Name="${orchestration}"><Ports><Port Name="Port_1" BindingOption="1"><ReceivePortRef Name="${port}" /></Port></Ports></Service></Services></ModuleRef></ModuleRefCollection><SendPortCollection /><ReceivePortCollection><ReceivePort Name="${port}" IsTwoWay="false"><ReceiveLocations><ReceiveLocation Name="${port}_File"><Address>C:\\in\\*.xml</Address><ReceiveLocationTransportType Name="FILE" /><ReceivePipeline Name="${pipeline}" FullyQualifiedName="${pipeline}, Contoso" Type="1" /></ReceiveLocation></ReceiveLocations></ReceivePort></ReceivePortCollection></BindingInfo>`;
 
-    /** Scan the files and return the files of each flow, by flow ID. */
-    const groupFiles = async (files: Record<string, string>) => {
+    const detect = async (files: Record<string, string>) => {
         for (const [file, content] of Object.entries(files)) {
             fs.mkdirSync(path.dirname(path.join(workspace, file)), { recursive: true });
             fs.writeFileSync(path.join(workspace, file), content);
@@ -562,11 +561,13 @@ describe('Deterministic flow grouping of BizTalk source files', () => {
                 .relative(workspace, path.resolve(workspace, found?.sourcePath ?? ''))
                 .replace(/\\/g, '/');
         };
+        return { groups: detectFlowGroups(artifacts).groups, fileOf };
+    };
+    /** Scan the files and return the files of each flow, by flow ID. */
+    const groupFiles = async (files: Record<string, string>) => {
+        const { groups, fileOf } = await detect(files);
         return Object.fromEntries(
-            detectFlowGroups(artifacts).groups.map((group) => [
-                group.id,
-                group.artifactIds.map(fileOf).sort(),
-            ])
+            groups.map((group) => [group.id, group.artifactIds.map(fileOf).sort()])
         );
     };
 
@@ -666,6 +667,56 @@ describe('Deterministic flow grouping of BizTalk source files', () => {
                 'Orders/Receive.odx',
             ],
         });
+    });
+
+    it('links ports defined in other binding files, whatever their names', async () => {
+        const services = (ports: string) =>
+            `<ModuleRefCollection><ModuleRef Name="Contoso"><Services><Service Name="Contoso.Receive"><Ports>${ports}</Ports></Service></Services></ModuleRef></ModuleRefCollection>`;
+        const sendPort = (name: string, filter = '') =>
+            `<SendPort Name="${name}" IsStatic="true"><PrimaryTransport><Address>C:\\out</Address><TransportType Name="FILE" /></PrimaryTransport><Filter>${filter}</Filter></SendPort>`;
+        const receivePort = (name: string) =>
+            `<ReceivePort Name="${name}" IsTwoWay="false"><ReceiveLocations><ReceiveLocation Name="${name}_File"><Address>C:\\in</Address><ReceiveLocationTransportType Name="FILE" /></ReceiveLocation></ReceiveLocations></ReceivePort>`;
+        const from = (port: string) =>
+            `&lt;Filter&gt;&lt;Group&gt;&lt;Statement Property="BTS.ReceivePortName" Operator="0" Value="${port}" /&gt;&lt;/Group&gt;&lt;/Filter&gt;`;
+        const file = (content: string) =>
+            `<?xml version="1.0" encoding="utf-8"?>\r\n<BindingInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">${content}</BindingInfo>`;
+        const { groups, fileOf } = await detect({
+            'Receive.odx': odx('Contoso', 'Receive', { body: expression }),
+            'Deploy/Orchestrations.xml': file(
+                services(
+                    '<Port Name="In"><ReceivePortRef Name="RP_Orders" /></Port><Port Name="Out"><SendPortRef Name="SP_Invoices" /></Port>'
+                )
+            ),
+            'Deploy/Ports.xml': file(
+                `<SendPortCollection>${sendPort('SP_Invoices')}</SendPortCollection><ReceivePortCollection>${receivePort('RP_Orders')}${receivePort('RP_Files')}</ReceivePortCollection>`
+            ),
+            'Deploy/Subscribers.xml': file(
+                `<SendPortCollection>${sendPort('SP_Archive', from('RP_Orders'))}${sendPort('SP_Files', from('RP_Files'))}</SendPortCollection>`
+            ),
+        });
+        const bindingFiles = ['Orchestrations', 'Ports', 'Subscribers'];
+        assert.deepEqual(
+            groups.map((group) => [
+                group.id,
+                group.entryPoint?.name,
+                group.exitPoints?.map((exit) => exit.name),
+                group.artifactIds.map(fileOf).sort(),
+            ]),
+            [
+                [
+                    'flow-receive',
+                    'RP_Orders_File',
+                    ['SP_Archive', 'SP_Invoices'],
+                    [...bindingFiles.map((name) => `Deploy/${name}.xml`), 'Receive.odx'],
+                ],
+                [
+                    'flow-rp-files',
+                    'RP_Files_File',
+                    ['SP_Files'],
+                    ['Deploy/Ports.xml', 'Deploy/Subscribers.xml'],
+                ],
+            ]
+        );
     });
 
     it('keeps versions side by side apart when they use the same type names', async () => {
