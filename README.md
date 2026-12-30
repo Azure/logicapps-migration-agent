@@ -76,11 +76,12 @@ Discovery → Planning → Conversion → Validation → Deployment
 
 After discovery, the extension groups BizTalk artifacts into logical flows without Copilot, in seconds, and returns the same groups and IDs for the same source:
 
-- Orchestrations linked by Call/Start Orchestration, or by ports bound directly to each other, form one flow, named after the entry orchestration. Receive locations and send ports bound to it (or subscribed to its receive ports) belong to it; receive ports routed only by send-port filters become messaging routes.
-- Maps, message schemas, pipelines and projects belong to the flows that reference them. Artifacts used by several flows — for example canonical schemas from a shared canonical data model project or one application binding file — are **shared**: they appear in each flow that uses them instead of merging flows, and analysis of a flow only covers its own ports.
+- Every orchestration that no other one calls starts a flow, named after it, with the orchestrations it calls, starts or sends to directly. A receive port that only feeds send ports is a flow of its own.
+- Ports belong to a flow when they are bound to its orchestrations, or when a subscription filter links them by receive port name or message type. Ports can be split over several binding files, or repeated in one file per environment. Home lists the ports that cannot be linked.
+- Maps, message schemas, pipelines and projects belong to the flows that reference them. Artifacts used by several flows — for example common orchestrations and schemas, or one application binding file — are **shared**: they appear in each flow that uses them instead of merging flows, and analysis of a flow only covers its own ports.
 - Referenced projects missing from the source folder are reported right away. After adding them, **Rescan Artifacts** offers to re-detect groups; flows that keep their ID keep their analysis, plan and conversion progress. You can also run **Re-detect Logical Groups** at any time.
 
-Each Home card shows the flow's entry (receive location), orchestrations and exits (send ports), its ID, and an expandable artifact list with shared artifacts marked. Filter the cards by flow, orchestration, port, schema or map name, and use **Export Inventory** to save a Markdown map of every group with its ports, artifacts, shared and ungrouped artifacts.
+Each Home card shows the flow's entry (receive location), orchestrations and exits (send ports), its ID, and an expandable artifact list with shared artifacts marked. Filter the cards by flow, orchestration, port, schema or map name, and use **Export Inventory** to save a Markdown map of every group with its ports and artifacts, and of everything that belongs to no group.
 
 Set `logicAppsMigrationAgent.discovery.groupingMode` to `copilot` to let Copilot group the artifacts instead, starting from the same result. Copilot also takes over when a source has no orchestrations or routes to group. MuleSoft and TIBCO sources are always grouped by Copilot.
 

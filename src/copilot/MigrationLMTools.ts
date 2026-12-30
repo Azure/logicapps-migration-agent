@@ -26,6 +26,7 @@ import {
     findCrossGroupDependencies,
     findMissingProjectReferences,
     findUndeclaredSharedArtifacts,
+    findUnlinkedPorts,
     scopeEndpointsToFlow,
 } from '../stages/discovery/FlowGroupDetector';
 import { LoggingService } from '../services/LoggingService';
@@ -1151,7 +1152,9 @@ class DetectFlowGroupsTool implements vscode.LanguageModelTool<DetectFlowGroupsI
                     // Build compact summaries for only this group's artifacts. Shared BizTalk binding
                     // files hold every port of the application, so keep only this flow's ports.
                     const isBizTalk = ConfigurationService.getInstance().isBizTalkSource();
-                    const endpointNames = isBizTalk ? group.endpointNames : undefined;
+                    const hasPorts = cachedFlowGroups.groups.some((g) => g.endpointNames?.length);
+                    const endpointNames =
+                        isBizTalk && hasPorts ? (group.endpointNames ?? []) : undefined;
                     const sharedIds = new Set(
                         isBizTalk ? (cachedFlowGroups.sharedArtifactIds ?? []) : []
                     );
@@ -1170,7 +1173,7 @@ class DetectFlowGroupsTool implements vscode.LanguageModelTool<DetectFlowGroupsI
                             endpointNames
                         );
                         if (scoped.omitted > 0) {
-                            summary.endpointsOfOtherFlowsOmitted = scoped.omitted;
+                            summary.otherEndpointsOmitted = scoped.omitted;
                         }
                         if (scoped.receive.length > 0) {
                             summary.receiveEndpoints = scoped.receive.map((ep) => {
@@ -1235,6 +1238,9 @@ class DetectFlowGroupsTool implements vscode.LanguageModelTool<DetectFlowGroupsI
                                           }
                                         : {}),
                                 },
+                                ...(isBizTalk
+                                    ? { unlinkedPorts: cachedFlowGroups.unlinkedPorts ?? [] }
+                                    : {}),
                                 totalArtifactsInGroup: group.artifactIds.length,
                                 artifacts: artifactSummaries,
                                 allGroups: cachedFlowGroups.groups.map((g) => ({
@@ -1248,8 +1254,11 @@ class DetectFlowGroupsTool implements vscode.LanguageModelTool<DetectFlowGroupsI
                                     'then generate the Mermaid diagram and proceed with your workflow. ' +
                                     (isBizTalk
                                         ? 'FLOW SCOPE: when group.endpointNames is present, ONLY those receive locations/ports and send ports belong to this flow. ' +
-                                          'Binding files and artifacts marked sharedWithOtherFlows also contain ports, schemas or code of OTHER flows — ' +
-                                          'ignore the parts that are not used by this flow and never draw ports or adapters of other flows in this flow diagram, components or message flow. '
+                                          'Binding files and other artifacts marked sharedWithOtherFlows also contain ports, schemas or code of OTHER flows — ' +
+                                          'ignore the parts that are not used by this flow and never draw ports or adapters of other flows in this flow diagram, components or message flow. ' +
+                                          'A shared orchestration belongs completely to every flow that calls it. ' +
+                                          'unlinkedPorts are ports that no flow uses as far as the bindings and filters tell, for example because they route by a promoted property. ' +
+                                          'Add one to this flow only when the source shows that it handles messages of this flow, and say why. '
                                         : '') +
                                     'If any required dependency or detail is unresolved, expand to full-project lookup using migration_listArtifacts/migration_searchArtifacts and read additional artifacts outside this group' +
                                     (isBizTalk
@@ -1387,6 +1396,7 @@ class DetectFlowGroupsTool implements vscode.LanguageModelTool<DetectFlowGroupsI
                                   proposedGroups: proposal.groups,
                                   proposedSharedArtifactIds: proposal.sharedArtifactIds ?? [],
                                   proposedUngroupedArtifactIds: proposal.ungroupedArtifactIds,
+                                  unlinkedPorts: proposal.unlinkedPorts ?? [],
                                   proposalExplanation: proposal.explanation,
                                   missingProjects: proposal.missingProjects ?? [],
                               }
@@ -1394,15 +1404,16 @@ class DetectFlowGroupsTool implements vscode.LanguageModelTool<DetectFlowGroupsI
                         artifacts: artifactSummaries,
                         connectionGraph: connections,
                         instructions: proposal
-                            ? 'proposedGroups were computed deterministically from Call/Start Orchestration chains, map/schema references, port bindings and subscription filters. ' +
+                            ? 'proposedGroups were computed deterministically from orchestration calls, map/schema references, port bindings and subscription filters. ' +
                               'Store them with migration_discovery_storeFlowGroups, keeping each proposed group id, artifactIds, endpointNames, entryPoint and exitPoints unchanged, ' +
                               'and pass proposedSharedArtifactIds as sharedArtifactIds and proposedUngroupedArtifactIds as ungroupedArtifactIds. ' +
                               'You may improve name and description from the artifact names and endpoints; do not read source files for this. ' +
                               'Do NOT split a proposed group. Merge proposed groups only with direct evidence of a call relationship the parser missed (e.g. orchestrations that exist only in compiled assemblies), and state that evidence in explanation. ' +
-                              'Grouping rules when proposedGroups is empty or incomplete: one group per orchestration cluster linked by orchestration-calls edges (directly or transitively); ' +
+                              'Grouping rules when proposedGroups is empty or incomplete: one group per entry orchestration, which no other orchestration calls, with all orchestrations it calls (orchestration-calls edges, directly or transitively); ' +
                               'all receive locations and ports that feed the same orchestration belong to that orchestration group; ' +
                               'a receive port routed only to send ports by subscription filter (no orchestration) is its own messaging route group. ' +
-                              'Artifacts used by more than one group — canonical/common schemas, shared pipelines or helper code, and binding files holding the ports of several flows — ' +
+                              'unlinkedPorts are ports that no proposed group uses: add one to a group, or give a receive port its own group, only when the source shows where its messages go. ' +
+                              'Artifacts used by more than one group — common orchestrations, common schemas, shared pipelines or helper code, and binding files holding the ports of several flows — ' +
                               'must be listed in sharedArtifactIds AND in the artifactIds of every group that uses them, instead of merging those groups. ' +
                               'Set each group endpointNames to the receive locations/ports and send ports of that flow so shared binding files are scoped per flow. ' +
                               'Only leave artifacts ungrouped when no group references them. ' +
@@ -1516,8 +1527,8 @@ class StoreFlowGroupsTool implements vscode.LanguageModelTool<StoreFlowGroupsInp
         }
 
         // Enforce group independence for testing: reject group sets that introduce
-        // cross-group runtime/design dependencies. Shared BizTalk artifacts (canonical
-        // schemas, binding files, common code) may be used by several groups.
+        // cross-group runtime/design dependencies. Shared BizTalk artifacts (common
+        // orchestrations and schemas, binding files, code) may be used by several groups.
         const isBizTalk = ConfigurationService.getInstance().isBizTalkSource();
         const sharedArtifactIds = new Set(
             isBizTalk
@@ -1540,9 +1551,15 @@ class StoreFlowGroupsTool implements vscode.LanguageModelTool<StoreFlowGroupsInp
 
         const connectionGraph =
             LLMFlowGenerator.getInstance().buildArtifactConnectionGraph(parsedArtifacts);
+        // The graph links names that only overlap, so ignore links between BizTalk artifacts that
+        // the grouping rules keep apart
+        const proposed = isBizTalk ? detectFlowGroups(parsedArtifacts).groups : [];
+        const areKeptApart = (a: string, b: string) =>
+            proposed.length > 0 &&
+            !proposed.some(({ artifactIds: ids }) => ids.includes(a) && ids.includes(b));
         const crossGroupDependencies = findCrossGroupDependencies(
             input.groups,
-            connectionGraph.connections,
+            connectionGraph.connections.filter(({ fromId, toId }) => !areKeptApart(fromId, toId)),
             sharedArtifactIds
         );
 
@@ -1553,7 +1570,7 @@ class StoreFlowGroupsTool implements vscode.LanguageModelTool<StoreFlowGroupsInp
                         error:
                             'Group independence validation failed: one or more groups depend on artifacts in another group. Groups must be independently testable. ' +
                             (isBizTalk
-                                ? 'Merge groups only when their orchestrations call each other; otherwise list the depended-on artifacts (e.g. canonical schemas, binding files, common code) in sharedArtifactIds and in the artifactIds of every group that uses them.'
+                                ? 'List artifacts that several groups use (e.g. common orchestrations, common schemas, binding files, common code) in sharedArtifactIds and in the artifactIds of every group that uses them.'
                                 : 'Merge dependent artifacts into the same group or move shared dependencies to external mocks/stubs.'),
                         dependencyCount: crossGroupDependencies.length,
                         dependencies: crossGroupDependencies.slice(0, 12),
@@ -1618,6 +1635,7 @@ class StoreFlowGroupsTool implements vscode.LanguageModelTool<StoreFlowGroupsInp
                     ...(isBizTalk
                         ? {
                               sharedArtifactIds: [...sharedArtifactIds],
+                              unlinkedPorts: findUnlinkedPorts(parsedArtifacts, input.groups),
                               missingProjects: findMissingProjectReferences(parsedArtifacts),
                               detectionMode: 'copilot' as const,
                           }

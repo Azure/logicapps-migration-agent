@@ -80,6 +80,9 @@ mock(path.resolve(__dirname, '../views/discovery/SourceFlowVisualizer.js'), {
     SourceFlowVisualizer: {
         getStaticCachedFlowGroups: () => testHost.flowGroups,
         getGroupAnalysis: (flowId: string) => testHost.analyzedFlowIds.has(flowId),
+        applyFlowGroups: async (result: FlowGroupsResult) => {
+            testHost.flowGroups = result;
+        },
     },
 });
 mock(path.resolve(__dirname, '../services/TelemetryService.js'), {

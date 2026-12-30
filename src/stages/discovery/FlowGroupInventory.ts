@@ -124,6 +124,17 @@ export function renderFlowGroupInventoryMarkdown(
         );
     }
 
+    if (result.unlinkedPorts && result.unlinkedPorts.length > 0) {
+        lines.push(
+            '',
+            '## Ports Without a Flow',
+            '',
+            'Bindings and filters do not link these ports to a flow, for example because they route by a promoted property.',
+            '',
+            ...result.unlinkedPorts.map((port) => `- ${port}`)
+        );
+    }
+
     lines.push(
         '',
         '## Flows',

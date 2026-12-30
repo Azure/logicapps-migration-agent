@@ -168,10 +168,12 @@ export interface FlowGroupsResult {
     /** Overall explanation of the grouping */
     explanation: string;
     /**
-     * Artifacts used by more than one flow (e.g. canonical schemas, binding files).
+     * Artifacts used by more than one flow (e.g. common orchestrations, schemas, binding files).
      * They are listed in every group that uses them instead of forcing those flows to merge.
      */
     sharedArtifactIds?: string[];
+    /** Receive and send ports in the binding files that no flow uses */
+    unlinkedPorts?: string[];
     /** Referenced source projects that were not found in the scanned folder */
     missingProjects?: MissingProjectReference[];
     /** How the groups were produced */

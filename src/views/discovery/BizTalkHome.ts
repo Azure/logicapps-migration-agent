@@ -2,7 +2,8 @@
  * BizTalk Home
  *
  * Sections of the Home page shown only for BizTalk sources: actions to export and re-detect the
- * logical groups, missing projects, a filter, and the route and artifacts of each flow.
+ * logical groups, missing projects, ports without a flow, a filter, and the route and artifacts of
+ * each flow.
  *
  * @module views/discovery/BizTalkHome
  */
@@ -85,6 +86,7 @@ const STYLES = `
             color: var(--vscode-badge-foreground);
         }
         .route-arrow { opacity: 0.6; }
+        .flow-card { overflow-wrap: anywhere; }
         .flow-id { font-family: var(--vscode-editor-font-family); }
         .flow-artifacts { margin-top: 8px; font-size: 12px; }
         .flow-artifacts summary { cursor: pointer; color: var(--vscode-textLink-foreground); }
@@ -153,6 +155,7 @@ export function renderBizTalkHome(
 ): BizTalkHome {
     const sharedIds = new Set(flowGroups.sharedArtifactIds ?? []);
     const missingProjects = flowGroups.missingProjects ?? [];
+    const unlinkedPorts = flowGroups.unlinkedPorts ?? [];
     return {
         styles: STYLES,
         header: `<div class="page-header">
@@ -167,9 +170,14 @@ export function renderBizTalkHome(
             missingProjects.length > 0
                 ? `<div class="warning-banner">⚠ Referenced projects are missing from the source folder: <strong>${escapeHtml(missingProjects.map((p) => p.project).join(', '))}</strong>. Add them and run <em>Rescan Artifacts</em> so flows include their schemas and code.</div>`
                 : '',
-        explanation: flowGroups.explanation
-            ? `<details class="grouping-explanation"><summary>How these groups were formed</summary><p>${escapeHtml(flowGroups.explanation)}</p></details>`
-            : '',
+        explanation: [
+            flowGroups.explanation
+                ? `<details class="grouping-explanation"><summary>How these groups were formed</summary><p>${escapeHtml(flowGroups.explanation)}</p></details>`
+                : '',
+            unlinkedPorts.length > 0
+                ? `<details class="grouping-explanation"><summary>${unlinkedPorts.length} port(s) without a flow</summary><p>Bindings and filters do not link these ports to a flow, for example because they route by a promoted property: ${escapeHtml(unlinkedPorts.join(', '))}. To let Copilot place them, set <code>logicAppsMigrationAgent.discovery.groupingMode</code> to <code>copilot</code> and re-detect the groups.</p></details>`
+                : '',
+        ].join(''),
         sharedCount:
             sharedIds.size > 0
                 ? `<div class="stat-pill" title="Artifacts used by more than one flow"><span class="stat-count">${sharedIds.size}</span> Shared Artifacts</div>`

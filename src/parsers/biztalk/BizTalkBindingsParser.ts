@@ -319,8 +319,8 @@ export class BizTalkBindingsParser extends AbstractParser implements IArtifactPa
             // Parse receive locations
             const locations = this.parseReceiveLocations(portEl, name, errors);
 
-            // Parse maps
-            const inboundMaps = this.parseMaps(portEl, 'InboundTransforms');
+            // A receive port lists its inbound maps in <Transforms>
+            const inboundMaps = this.parseMaps(portEl, 'Transforms', 'InboundTransforms');
             const outboundMaps = this.parseMaps(portEl, 'OutboundTransforms');
 
             ports.push({
@@ -373,7 +373,8 @@ export class BizTalkBindingsParser extends AbstractParser implements IArtifactPa
             const sendPipeline =
                 this.getChildElementName(locEl, 'SendPipeline') ||
                 getElementText(locEl, 'SendPipeline') ||
-                getAttr(locEl, 'SendPipeline');
+                getAttr(locEl, 'SendPipeline') ||
+                this.getChildElementName(portEl, 'TransmitPipeline');
 
             // Parse transport config
             const transportConfig = this.parseTransportConfig(locEl);
@@ -447,9 +448,9 @@ export class BizTalkBindingsParser extends AbstractParser implements IArtifactPa
             // Parse transport config
             const transportConfig = this.parseTransportConfig(portEl);
 
-            // Parse maps
+            // A send port lists its outbound maps in <Transforms>
             const inboundMaps = this.parseMaps(portEl, 'InboundTransforms');
-            const outboundMaps = this.parseMaps(portEl, 'OutboundTransforms');
+            const outboundMaps = this.parseMaps(portEl, 'Transforms', 'OutboundTransforms');
 
             ports.push({
                 name,
@@ -470,14 +471,17 @@ export class BizTalkBindingsParser extends AbstractParser implements IArtifactPa
     }
 
     /**
-     * Parse send port groups.
+     * Parse send port groups, which binding files call distribution lists.
      */
     private parseSendPortGroups(
         bindingRoot: Element,
         _errors: ParseErrorAccumulator
     ): BizTalkSendPortGroup[] {
         const groups: BizTalkSendPortGroup[] = [];
-        const groupElements = getAllElements(bindingRoot, 'SendPortGroup');
+        const groupElements = [
+            ...getAllElements(bindingRoot, 'DistributionList'),
+            ...getAllElements(bindingRoot, 'SendPortGroup'),
+        ];
 
         for (const groupEl of groupElements) {
             const name = getAttr(groupEl, 'Name') || 'UnknownGroup';
@@ -540,20 +544,18 @@ export class BizTalkBindingsParser extends AbstractParser implements IArtifactPa
                                 'ReceivePortRef'
                             );
                             const sendPortRef = this.getChildElementName(portEl, 'SendPortRef');
-                            const sendPortGroupRef = this.getChildElementName(
-                                portEl,
-                                'SendPortGroupRef'
-                            );
+                            const sendPortGroupRef =
+                                this.getChildElementName(portEl, 'DistributionListRef') ||
+                                this.getChildElementName(portEl, 'SendPortGroupRef') ||
+                                getAttr(portEl, 'SendPortGroupRef');
                             const boundTo =
                                 receivePortRef ||
                                 sendPortRef ||
                                 sendPortGroupRef ||
                                 // Fallback: try as attributes
                                 getAttr(portEl, 'ReceivePortRef') ||
-                                getAttr(portEl, 'SendPortRef') ||
-                                getAttr(portEl, 'SendPortGroupRef');
-                            const isSendPortGroup =
-                                !!sendPortGroupRef || getAttr(portEl, 'SendPortGroupRef') !== null;
+                                getAttr(portEl, 'SendPortRef');
+                            const isSendPortGroup = !!sendPortGroupRef;
 
                             const bindingOption = parseInt(
                                 getAttr(portEl, 'BindingOption') || '0',
@@ -563,8 +565,24 @@ export class BizTalkBindingsParser extends AbstractParser implements IArtifactPa
                                 portName,
                                 boundTo,
                                 isSendPortGroup,
+                                isReceivePort: !!receivePortRef,
                                 bindingOption,
                             });
+                        }
+                    }
+                    // Role links name the send ports of every trading partner
+                    for (const roleEl of getAllElements(serviceEl, 'Role')) {
+                        for (const sendPortRef of getAllElements(roleEl, 'SendPortRef')) {
+                            const boundTo = getAttr(sendPortRef, 'Name');
+                            if (boundTo && !portBindings.some((port) => port.boundTo === boundTo)) {
+                                portBindings.push({
+                                    portName: getAttr(roleEl, 'Name') || '',
+                                    boundTo,
+                                    isSendPortGroup: false,
+                                    isReceivePort: false,
+                                    bindingOption: 0,
+                                });
+                            }
                         }
                     }
 
@@ -690,15 +708,16 @@ export class BizTalkBindingsParser extends AbstractParser implements IArtifactPa
     /**
      * Parse map references.
      */
-    private parseMaps(element: Element, elementName: string): string[] {
+    private parseMaps(element: Element, ...elementNames: string[]): string[] {
         const maps: string[] = [];
-        const transformsElements = getAllElements(element, elementName);
+        const transformsElements = elementNames.flatMap((name) => getAllElements(element, name));
 
         for (const transforms of transformsElements) {
             const transforms2 = getAllElements(transforms, 'Transform');
             for (const transform of transforms2) {
                 const mapName =
                     getAttr(transform, 'AssemblyQualifiedName') ||
+                    getAttr(transform, 'FullName') ||
                     getAttr(transform, 'Name') ||
                     transform.textContent;
                 if (mapName) {
@@ -766,6 +785,7 @@ export class BizTalkBindingsParser extends AbstractParser implements IArtifactPa
                             portName: pb.portName,
                             boundTo: pb.boundTo,
                             isSendPortGroup: pb.isSendPortGroup,
+                            isReceivePort: pb.isReceivePort,
                             bindingOption: pb.bindingOption,
                         })),
                     })),

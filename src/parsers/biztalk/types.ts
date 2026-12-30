@@ -658,6 +658,16 @@ export interface BizTalkOrchestrationReferences {
     /** Orchestrations that send messages to this one directly, through partner ports */
     readonly receivesFrom: readonly string[];
 
+    /** Messages that start this orchestration from the MessageBox, without a port in the bindings */
+    readonly subscriptions: readonly {
+        /** Filter of the Receive shape, written like `BTS.ReceivePortName == "Orders"` */
+        readonly filter: string;
+        readonly messageType: string;
+    }[];
+
+    /** Types of the messages this orchestration sends to the MessageBox */
+    readonly publishes: readonly string[];
+
     /** Maps used by Transform shapes */
     readonly maps: readonly string[];
 
@@ -1221,6 +1231,9 @@ export interface BizTalkPortBinding {
 
     /** Whether bound to a send port group */
     readonly isSendPortGroup: boolean;
+
+    /** Whether bound to a receive port */
+    readonly isReceivePort: boolean;
 
     /** Binding option (1 = activation receive, 0 = follow correlation) */
     readonly bindingOption?: number;

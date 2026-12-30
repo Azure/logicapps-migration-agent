@@ -11,7 +11,7 @@ const artifacts: Record<string, { name: string; type: string; sourcePath: string
     orch: { name: 'InvoiceNotification', type: 'orchestration', sourcePath: 'Orch/Inv.odx' },
     called: { name: 'SendNotification', type: 'orchestration', sourcePath: 'Orch/Send.odx' },
     map: { name: 'Invoice|ToNotification', type: 'map', sourcePath: 'Maps/E.btm' },
-    cdm: { name: 'Invoice', type: 'schema', sourcePath: 'Cdm/Invoice.xsd' },
+    schema: { name: 'Invoice', type: 'schema', sourcePath: 'Shared/Invoice.xsd' },
     binding: { name: 'Contoso.Application', type: 'binding', sourcePath: 'Deploy/Bindings.xml' },
     unused: { name: 'Unused', type: 'schema', sourcePath: 'Schemas/Unused.xsd' },
 };
@@ -24,7 +24,7 @@ const result: FlowGroupsResult = {
             name: 'Invoice Notification',
             description: 'Orchestrations: InvoiceNotification, SendNotification.',
             category: 'message-flow',
-            artifactIds: ['orch', 'called', 'map', 'cdm', 'binding'],
+            artifactIds: ['orch', 'called', 'map', 'schema', 'binding'],
             entryPoint: { type: 'receive-location', name: 'RL_Invoice_File' },
             exitPoints: [{ type: 'send-port', name: 'SP_Notification_SB' }],
             endpointNames: [
@@ -46,10 +46,11 @@ const result: FlowGroupsResult = {
     ],
     ungroupedArtifactIds: ['unused'],
     sharedArtifactIds: ['binding'],
+    unlinkedPorts: ['RP_Other', 'SP_Vip'],
     missingProjects: [
         {
-            project: 'Common',
-            path: 'C:\\src\\Common\\Common.btproj',
+            project: 'Helpers',
+            path: 'C:\\src\\Helpers\\Helpers.btproj',
             referencedBy: ['Orchestrations'],
         },
     ],
@@ -86,7 +87,7 @@ describe('Logical group inventory', () => {
         );
         assert.match(
             markdown,
-            /## Missing Referenced Projects[\s\S]*\| Common \| Orchestrations \| C:\\\\src\\\\Common\\\\Common\.btproj \|/
+            /## Missing Referenced Projects[\s\S]*\| Helpers \| Orchestrations \| C:\\\\src\\\\Helpers\\\\Helpers\.btproj \|/
         );
         assert.match(
             markdown,
@@ -105,6 +106,7 @@ describe('Logical group inventory', () => {
             markdown,
             /## Ungrouped Artifacts[\s\S]*\| Unused \| schema \| Schemas\/Unused\.xsd \|/
         );
+        assert.match(markdown, /## Ports Without a Flow[\s\S]*\n- RP_Other\n- SP_Vip\n/);
         assert.ok(!markdown.includes('undefined'));
     });
 });

@@ -2,9 +2,10 @@
  * Flow Group Detector
  *
  * Groups discovered BizTalk artifacts into logical flows without Copilot:
- * - orchestrations linked by call chains form one flow;
+ * - every orchestration that no other one calls starts a flow, with the orchestrations it calls;
+ * - every receive port that only feeds send ports is a flow without an orchestration;
  * - maps, schemas, pipelines, ports, projects and code attach to the flows that use them;
- * - artifacts used by several flows are marked shared instead of forcing those flows to merge.
+ * - artifacts used by several flows are marked shared instead of merging those flows.
  *
  * The same inventory always produces the same groups, IDs and names. MuleSoft and TIBCO
  * sources are grouped by Copilot.
@@ -307,6 +308,9 @@ interface ReceivePortModel {
     locations: { name: string; adapter?: string }[];
     pipelines: string[];
     maps: string[];
+    /** The pipelines and maps that decide which message types the port publishes */
+    receivePipelines: string[];
+    inboundMaps: string[];
 }
 
 interface SendPortModel {
@@ -322,7 +326,10 @@ interface BindingModel {
     receivePorts: Map<string, ReceivePortModel>;
     sendPorts: Map<string, SendPortModel>;
     sendGroups: Map<string, { members: string[]; filter: string }>;
-    orchestrationBindings: { orchestrationName: string; boundTo: string[] }[];
+    orchestrationBindings: {
+        orchestrationName: string;
+        boundTo: { portName: string; isReceivePort: boolean }[];
+    }[];
 }
 
 function readBinding(artifact: ParsedArtifact): BindingModel {
@@ -335,7 +342,14 @@ function readBinding(artifact: ParsedArtifact): BindingModel {
         if (existing) {
             return existing;
         }
-        const created: ReceivePortModel = { port: name, locations: [], pipelines: [], maps: [] };
+        const created: ReceivePortModel = {
+            port: name,
+            locations: [],
+            pipelines: [],
+            maps: [],
+            receivePipelines: [],
+            inboundMaps: [],
+        };
         receivePorts.set(name, created);
         return created;
     };
@@ -354,14 +368,14 @@ function readBinding(artifact: ParsedArtifact): BindingModel {
             });
         }
         port.pipelines.push(...asStringArray([biztalk.pipeline, biztalk.sendPipeline]));
+        port.receivePipelines.push(...asStringArray([biztalk.pipeline]));
     }
     for (const detail of objectsOf(extension.receivePortDetails)) {
         const name = asString(detail.name);
         if (name) {
-            receivePort(name).maps.push(
-                ...asStringArray(detail.inboundMaps),
-                ...asStringArray(detail.outboundMaps)
-            );
+            const port = receivePort(name);
+            port.inboundMaps.push(...asStringArray(detail.inboundMaps));
+            port.maps.push(...port.inboundMaps, ...asStringArray(detail.outboundMaps));
         }
     }
 
@@ -394,9 +408,12 @@ function readBinding(artifact: ParsedArtifact): BindingModel {
 
     const orchestrationBindings = objectsOf(extension.orchestrationBindings).map((binding) => ({
         orchestrationName: asString(binding.orchestrationName) ?? '',
-        boundTo: objectsOf(binding.portBindings)
-            .map((portBinding) => asString(portBinding.boundTo))
-            .filter((name): name is string => name !== undefined),
+        boundTo: objectsOf(binding.portBindings).flatMap((portBinding) =>
+            asStringArray([portBinding.boundTo]).map((portName) => ({
+                portName,
+                isReceivePort: portBinding.isReceivePort === true,
+            }))
+        ),
     }));
 
     return { artifact, receivePorts, sendPorts, sendGroups, orchestrationBindings };
@@ -436,6 +453,19 @@ export function orchestrationReferences(orchestration: ParsedArtifact): {
     return { calls: [...calls], callers, maps: [...maps] };
 }
 
+/** Schemas a map reads and writes. BizTalk maps record them as sourceSchema and targetSchema. */
+function mapSchemaReferences(artifact: ParsedArtifact): { sources: string[]; targets: string[] } {
+    const maps = objectsOf(artifact.ir?.maps);
+    return {
+        sources: maps.flatMap((map) =>
+            asStringArray([map.sourceSchema, asObject(map.source)?.schemaRef])
+        ),
+        targets: maps.flatMap((map) =>
+            asStringArray([map.targetSchema, asObject(map.target)?.schemaRef])
+        ),
+    };
+}
+
 /** Schemas a pipeline names in its component settings (`DocumentSpecNames`, `EnvelopeSpecName`…). */
 function pipelineSchemaReferences(pipeline: ParsedArtifact): string[] {
     const references: string[] = [];
@@ -457,26 +487,44 @@ export function importedSchemaReferences(schema: ParsedArtifact): string[] {
     ]);
 }
 
-/** Receive ports a BizTalk subscription filter routes from (`BTS.ReceivePortName == X`). */
-export function subscribedReceivePorts(filter: string): string[] {
-    const ports = new Set<string>();
+/** Values that a filter compares a property with, in `<Statement>` elements or `A == "B"` terms. */
+function comparedValues(filter: string, property: string): string[] {
+    const values: (string | undefined)[] = [];
     for (const statement of filter.match(/<Statement\b[^>]*>/gi) ?? []) {
         const attribute = (name: string) =>
             new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, 'i').exec(statement)?.[1];
-        const operator = attribute('Operator') ?? '0';
-        const value = attribute('Value');
         if (
-            attribute('Property')?.toLowerCase() === 'bts.receiveportname' &&
-            operator === '0' &&
-            value
+            attribute('Property')?.toLowerCase() === property.toLowerCase() &&
+            (attribute('Operator') ?? '0') === '0'
         ) {
-            ports.add(value);
+            values.push(attribute('Value')?.replace(/&amp;/g, '&'));
         }
     }
-    for (const match of filter.matchAll(/BTS\.ReceivePortName\s*==\s*["']?([^"'\s)]+)["']?/gi)) {
-        ports.add(match[1]);
+    const term = `${property.replace('.', '\\.')}\\s*==\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"')]+))`;
+    for (const match of filter.matchAll(new RegExp(term, 'gi'))) {
+        values.push(match[1] ?? match[2] ?? match[3]);
     }
-    return [...ports];
+    return asStringArray(values);
+}
+
+/**
+ * What a BizTalk subscription filter routes from: receive ports, or messages of a type. Statements
+ * in one group apply together, so a receive port is more exact than a message type next to it.
+ */
+export function readSubscription(filter: string): {
+    receivePorts: string[];
+    messageTypes: string[];
+} {
+    const receivePorts = new Set<string>();
+    const messageTypes = new Set<string>();
+    for (const group of filter.match(/<Group\b[\s\S]*?<\/Group>/gi) ?? [filter]) {
+        const ports = comparedValues(group, 'BTS.ReceivePortName');
+        ports.forEach((port) => receivePorts.add(port));
+        if (ports.length === 0) {
+            comparedValues(group, 'BTS.MessageType').forEach((type) => messageTypes.add(type));
+        }
+    }
+    return { receivePorts: [...receivePorts], messageTypes: [...messageTypes] };
 }
 
 // =============================================================================
@@ -485,6 +533,7 @@ export function subscribedReceivePorts(filter: string): string[] {
 
 interface Cluster {
     key: string;
+    /** The entry orchestration first, then the orchestrations it calls */
     roots: ParsedArtifact[];
     routePort?: string;
     seeds: Set<string>;
@@ -563,28 +612,6 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
         }
     }
 
-    // ── Call chains: union roots that call, start or send directly to each other (exact names) ──
-    const parent = new Map(roots.map((root) => [root.id, root.id]));
-    const find = (id: string): string => {
-        let current = id;
-        while (parent.get(current) !== current) {
-            current = parent.get(current) as string;
-        }
-        parent.set(id, current);
-        return current;
-    };
-    const union = (a: string, b: string) => {
-        const rootA = find(a);
-        const rootB = find(b);
-        if (rootA !== rootB) {
-            if (rootA < rootB) {
-                parent.set(rootB, rootA);
-            } else {
-                parent.set(rootA, rootB);
-            }
-        }
-    };
-
     const uses = new Map<string, Set<string>>();
     const addUse = (from: string, to: string) => {
         if (from !== to) {
@@ -593,31 +620,38 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
             uses.set(from, set);
         }
     };
-    const calledRoots = new Set<string>();
+    /** Types of the parts of multi-part messages, otherwise the message types themselves. */
+    const bodyTypes = (messageTypes: readonly string[]) =>
+        messageTypes.flatMap((type) => multiPartTypes.get(type.toLowerCase()) ?? [type]);
+    /** Message types (`namespace#root`) of the schemas that an artifact refers to. */
+    const messageTypesOf = (references: readonly string[], from: ParsedArtifact) =>
+        references.flatMap((reference) =>
+            index
+                .find(reference, SCHEMA_TYPES, from)
+                .flatMap((schema) => objectsOf(schema.ir?.schemas))
+                .map((schema) => {
+                    // `Orders+Header` names one root of a schema with several roots
+                    const root = /\+([^,]+)/.exec(reference)?.[1] ?? asString(schema.rootElement);
+                    return asStringArray([schema.targetNamespace, root]).join('#');
+                })
+        );
 
+    const callees = new Map(roots.map((root) => [root.id, new Set<string>()]));
     for (const root of roots) {
         const { calls, callers, maps } = orchestrationReferences(root);
         const linkedRoots = (references: string[]) =>
             references
                 .flatMap((reference) => index.find(reference, ROOT_TYPES, root))
-                .filter(({ id }) => id !== root.id && parent.has(id));
-        for (const callee of linkedRoots(calls)) {
-            union(root.id, callee.id);
-            calledRoots.add(callee.id);
-        }
-        for (const caller of linkedRoots(callers)) {
-            union(root.id, caller.id);
-            calledRoots.add(root.id);
-        }
+                .filter(({ id }) => id !== root.id && callees.has(id));
+        linkedRoots(calls).forEach((callee) => callees.get(root.id)?.add(callee.id));
+        linkedRoots(callers).forEach((caller) => callees.get(caller.id)?.add(root.id));
         for (const reference of maps) {
             for (const map of index.find(reference, MAP_TYPES, root)) {
                 addUse(root.id, map.id);
             }
         }
-        for (const messageType of asStringArray(biztalkExtension(root).messageTypes)) {
-            // A multi-part message refers to its schemas through its parts
-            const types = multiPartTypes.get(messageType.toLowerCase()) ?? [messageType];
-            for (const schema of types.flatMap((type) => index.find(type, SCHEMA_TYPES, root))) {
+        for (const type of bodyTypes(asStringArray(biztalkExtension(root).messageTypes))) {
+            for (const schema of index.find(type, SCHEMA_TYPES, root)) {
                 addUse(root.id, schema.id);
             }
         }
@@ -625,42 +659,37 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
 
     // ── Maps, pipelines and schemas use schemas ──
     for (const artifact of sorted) {
-        const schemaReferences = [
+        const { sources, targets } = mapSchemaReferences(artifact);
+        for (const reference of [
             ...(artifact.type === 'pipeline' ? pipelineSchemaReferences(artifact) : []),
             ...(artifact.type === 'schema' ? importedSchemaReferences(artifact) : []),
-        ];
-        for (const map of artifact.ir?.maps ?? []) {
-            const btm = map as unknown as JsonObject;
-            const references = [
-                asString(btm.sourceSchema),
-                asString(btm.targetSchema),
-                asString(map.source?.schemaRef),
-                asString(map.target?.schemaRef),
-            ];
-            schemaReferences.push(...asStringArray(references));
-        }
-        for (const reference of schemaReferences) {
+            ...sources,
+            ...targets,
+        ]) {
             for (const schema of index.find(reference, SCHEMA_TYPES, artifact)) {
                 addUse(artifact.id, schema.id);
             }
         }
     }
 
-    // ── Build clusters from call chains ──
-    const clustersByRoot = new Map<string, Cluster>();
-    const clusters: Cluster[] = [];
-    for (const root of roots) {
-        const key = find(root.id);
-        let cluster = clustersByRoot.get(key);
-        if (!cluster) {
-            cluster = newCluster(key, []);
-            clustersByRoot.set(key, cluster);
-            clusters.push(cluster);
+    // ── One flow per entry orchestration: nothing calls it, except orchestrations it calls ──
+    const reached = new Map(roots.map(({ id }) => [id, new Set([id])]));
+    for (const ids of reached.values()) {
+        // Orchestrations found on the way are added to the set, so the loop visits them too
+        for (const id of ids) {
+            callees.get(id)?.forEach((callee) => ids.add(callee));
         }
-        cluster.roots.push(root);
-        cluster.seeds.add(root.id);
     }
-    const clusterOfRoot = (rootId: string) => clustersByRoot.get(find(rootId));
+    const reaches = (from: string, to: string) => reached.get(from)?.has(to) === true;
+    const clusters: Cluster[] = [];
+    for (const root of [...roots].sort((a, b) => byName(a.name, b.name) || byName(a.id, b.id))) {
+        const isEntry = roots.every(({ id }) => !reaches(id, root.id) || reaches(root.id, id));
+        // Orchestrations that call each other start one flow together
+        if (isEntry && !clusters.some((cluster) => reaches(cluster.key, root.id))) {
+            const called = roots.filter(({ id }) => id !== root.id && reaches(root.id, id));
+            clusters.push(newCluster(root.id, [root, ...called]));
+        }
+    }
 
     // ── Attribute binding ports to flows ──
     const bindings = sorted
@@ -679,9 +708,23 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
             ? [from]
             : closestTo(from.artifact, bindings.filter(defines), (binding) => binding.artifact);
     };
-    const attributePort = (cluster: Cluster, from: BindingModel, portName: string) => {
+    const attributePort = (
+        cluster: Cluster,
+        from: BindingModel,
+        portName: string,
+        isReceivePort = false
+    ) => {
         cluster.bindings.add(from.artifact.id);
-        for (const binding of definingBindings(portName, from)) {
+        const sources = definingBindings(portName, from);
+        if (sources.length === 0) {
+            // The port is known by name only: no file in the source folder defines it
+            if (isReceivePort) {
+                cluster.receivePorts.set(portKey(from, portName), portName);
+            } else {
+                cluster.sendPorts.set(portName, undefined);
+            }
+        }
+        for (const binding of sources) {
             const key = portKey(binding, portName);
             const receive = binding.receivePorts.get(portName);
             const send = binding.sendPorts.get(portName);
@@ -714,48 +757,108 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
         }
     };
 
-    // Send ports and groups that a filter subscribes to receive ports, in any binding file
-    const subscriptions = bindings.flatMap((binding) =>
-        [...binding.sendPorts, ...binding.sendGroups].map(([portName, { filter }]) => ({
-            binding,
-            portName,
-            receivePorts: subscribedReceivePorts(filter).flatMap((receivePort) =>
-                definingBindings(receivePort, binding).map((source) => portKey(source, receivePort))
-            ),
-        }))
+    // Receive ports with the message types they publish, as far as the source tells
+    const receivers = bindings.flatMap((binding) =>
+        [...binding.receivePorts.values()].map((port) => {
+            const find = (references: readonly string[], types: ReadonlySet<string>) =>
+                references.flatMap((reference) => index.find(reference, types, binding.artifact));
+            const maps = find(port.inboundMaps, MAP_TYPES);
+            const published =
+                maps.length > 0
+                    ? maps.flatMap((map) => messageTypesOf(mapSchemaReferences(map).targets, map))
+                    : find(port.receivePipelines, PIPELINE_TYPES).flatMap((pipeline) =>
+                          messageTypesOf(pipelineSchemaReferences(pipeline), pipeline)
+                      );
+            return { binding, portName: port.port, key: portKey(binding, port.port), published };
+        })
     );
+    // Send ports and groups with the receive ports and message types their filters ask for
+    const subscribers = bindings.flatMap((binding) =>
+        [...binding.sendPorts, ...binding.sendGroups].map(([portName, { filter }]) => {
+            const { receivePorts, messageTypes } = readSubscription(filter);
+            const keys = receivePorts.flatMap((receivePort) =>
+                definingBindings(receivePort, binding).map((source) => portKey(source, receivePort))
+            );
+            return { binding, portName, keys, messageTypes };
+        })
+    );
+    const subscribersOf = (keys: readonly string[], published: readonly string[]) =>
+        subscribers.filter(
+            (subscriber) =>
+                subscriber.keys.some((key) => keys.includes(key)) ||
+                subscriber.messageTypes.some((type) => published.includes(type))
+        );
     const attributeSubscribers = (cluster: Cluster) => {
-        for (const { binding, portName, receivePorts } of subscriptions) {
-            if (receivePorts.some((key) => cluster.receivePorts.has(key))) {
-                attributePort(cluster, binding, portName);
-            }
+        const sources = receivers.filter(({ key }) => cluster.receivePorts.has(key));
+        const published = [
+            ...sources.flatMap((source) => source.published),
+            ...cluster.roots.flatMap((root) =>
+                messageTypesOf(
+                    bodyTypes(asStringArray(biztalkExtension(root).messageBoxPublications)),
+                    root
+                )
+            ),
+        ];
+        for (const { binding, portName } of subscribersOf(
+            [...cluster.receivePorts.keys()],
+            published
+        )) {
+            attributePort(cluster, binding, portName);
         }
     };
 
+    // Ports bound to an orchestration
     for (const binding of bindings) {
         for (const { orchestrationName, boundTo } of binding.orchestrationBindings) {
             const [root] = index.find(orchestrationName, ROOT_TYPES, binding.artifact);
-            const cluster = root && parent.has(root.id) ? clusterOfRoot(root.id) : undefined;
-            if (cluster) {
-                boundTo.forEach((portName) => attributePort(cluster, binding, portName));
+            for (const cluster of clusters.filter(({ roots: members }) => members.includes(root))) {
+                for (const { portName, isReceivePort } of boundTo) {
+                    attributePort(cluster, binding, portName, isReceivePort);
+                }
+            }
+        }
+    }
+    // Receive ports whose messages start an orchestration through the MessageBox
+    for (const cluster of clusters) {
+        for (const root of cluster.roots) {
+            for (const start of objectsOf(biztalkExtension(root).messageBoxSubscriptions)) {
+                const { receivePorts, messageTypes } = readSubscription(
+                    asString(start.filter) ?? ''
+                );
+                const types = [
+                    ...messageTypes,
+                    ...messageTypesOf(bodyTypes(asStringArray([start.messageType])), root),
+                ];
+                const sources =
+                    receivePorts.length > 0
+                        ? closestTo(
+                              root,
+                              receivers.filter(({ portName }) => receivePorts.includes(portName)),
+                              ({ binding }) => binding.artifact
+                          )
+                        : receivers.filter(({ published }) =>
+                              published.some((type) => types.includes(type))
+                          );
+                for (const { binding, portName } of sources) {
+                    attributePort(cluster, binding, portName);
+                }
             }
         }
     }
     clusters.forEach(attributeSubscribers);
 
-    // ── Messaging-only routes: receive ports subscribed by send ports, no orchestration ──
-    const subscribed = new Set(subscriptions.flatMap(({ receivePorts }) => receivePorts));
-    for (const binding of bindings) {
-        for (const portName of [...binding.receivePorts.keys()].sort(byName)) {
-            const key = portKey(binding, portName);
-            if (subscribed.has(key) && !attributedPorts.has(key)) {
-                const route = newCluster(`route:${key}`, [], portName);
-                clusters.push(route);
-                attributePort(route, binding, portName);
-                attributeSubscribers(route);
-            }
+    // ── Receive ports that feed send ports without an orchestration ──
+    const routes = new Map<string, Cluster>();
+    for (const { binding, portName, key, published } of receivers) {
+        if (!attributedPorts.has(key) && subscribersOf([key], published).length > 0) {
+            // The same port in several files is one route, for example one file per environment
+            const route = routes.get(portName) ?? newCluster(`route:${portName}`, [], portName);
+            routes.set(portName, route);
+            attributePort(route, binding, portName);
         }
     }
+    routes.forEach(attributeSubscribers);
+    clusters.push(...routes.values());
 
     // ── Attach what each flow uses (transitively), then bindings ──
     for (const cluster of clusters) {
@@ -829,51 +932,75 @@ export function detectFlowGroups(artifacts: readonly ParsedArtifact[]): FlowGrou
         .sort(byName);
 
     // ── Name and describe each flow ──
-    const groups = buildGroups(populated, byId, calledRoots);
+    const groups = buildGroups(populated, byId);
     const grouped = new Set(groups.flatMap((group) => group.artifactIds));
     const ungroupedArtifactIds = sorted
         .filter((artifact) => !grouped.has(artifact.id))
         .map((artifact) => artifact.id);
 
-    const unattributedPorts = bindings.flatMap((binding) => [
-        ...[...binding.receivePorts.keys(), ...binding.sendPorts.keys()].filter(
-            (port) => !attributedPorts.has(portKey(binding, port))
-        ),
-    ]);
+    const unlinkedPorts = findUnlinkedPorts(sorted, groups);
     const missingProjects = findMissingProjectReferences(sorted);
 
     return {
         groups,
         ungroupedArtifactIds,
         sharedArtifactIds,
+        unlinkedPorts,
         missingProjects,
         detectionMode: 'deterministic',
         explanation: explain({
             artifactCount: sorted.length,
             groups,
             routes: populated.filter((cluster) => cluster.roots.length === 0).length,
-            rootCount: roots.length,
             sharedCount: sharedArtifactIds.length,
             ungroupedCount: ungroupedArtifactIds.length,
-            unattributedPorts: [...new Set(unattributedPorts)].sort(byName),
+            unlinkedPortCount: unlinkedPorts.length,
             missingProjects,
         }),
     };
 }
 
-function buildGroups(
-    clusters: Cluster[],
-    byId: Map<string, ParsedArtifact>,
-    calledRoots: Set<string>
-): FlowGroup[] {
-    const candidates = clusters.map((cluster) => {
+/** The parts of file paths that tell the files apart, such as `Sales` and `Purchasing`. */
+function distinctFolders(filePaths: readonly string[]): string[] {
+    const paths = filePaths.map((file) => file.replace(/\.[^.\\/]*$/, '').split(/[\\/]/));
+    const longest = Math.max(...paths.map((segments) => segments.length));
+    let start = 0;
+    while (start < longest - 1 && new Set(paths.map((segments) => segments[start])).size === 1) {
+        start++;
+    }
+    let end = start + 1;
+    const names = () => paths.map((segments) => segments.slice(start, end).join('/'));
+    while (end < longest && new Set(names()).size < paths.length) {
+        end++;
+    }
+    return names();
+}
+
+/** Names of flows. Flows that share a name also show the folder of their orchestration. */
+function flowNames(clusters: readonly Cluster[], byId: Map<string, ParsedArtifact>): string[] {
+    const names = clusters.map(({ roots, routePort = 'flow' }) =>
+        roots.length > 0 ? humanizeName(roots[0].name) : `${humanizeName(routePort)} Route`
+    );
+    return names.map((name, position) => {
+        const same = [...clusters.keys()].filter((other) => names[other] === name);
+        const files = same.map((other) => {
+            const { roots, bindings, routePort } = clusters[other];
+            const binding = byId.get([...bindings][0]);
+            return artifactPath(roots[0] ?? binding) + (roots[0] ? '' : `/${routePort}`);
+        });
+        return same.length > 1
+            ? `${name} (${distinctFolders(files)[same.indexOf(position)]})`
+            : name;
+    });
+}
+
+function buildGroups(clusters: Cluster[], byId: Map<string, ParsedArtifact>): FlowGroup[] {
+    const names = flowNames(clusters, byId);
+    const candidates = clusters.map((cluster, position) => {
+        const [primary] = cluster.roots;
         const roots = [...cluster.roots].sort((a, b) => byName(a.name, b.name));
-        const entryRoots = roots.filter((root) => !calledRoots.has(root.id));
-        const primary = entryRoots[0] ?? roots[0];
         const baseName = primary ? primary.name : (cluster.routePort ?? 'flow');
-        // Stable identity: the entry orchestration, or the route's binding and port
-        const identity = primary ? primary.id : cluster.key;
-        return { cluster, roots, primary, baseName, identity };
+        return { cluster, roots, primary, baseName, name: names[position] };
     });
     const slugCounts = new Map<string, number>();
     for (const candidate of candidates) {
@@ -881,13 +1008,13 @@ function buildGroups(
         slugCounts.set(base, (slugCounts.get(base) ?? 0) + 1);
     }
 
-    const groups = candidates.map(({ cluster, roots, primary, baseName, identity }) => {
+    const groups = candidates.map(({ cluster, roots, primary, baseName, name: flowName }) => {
         // Flows sharing a name are all suffixed from their own identity, so re-detection
         // can never hand one flow's ID (and saved progress) to another flow.
         const base = slug(baseName);
         const id =
             (slugCounts.get(base) ?? 0) > 1
-                ? `flow-${base}-${shortHash(identity)}`
+                ? `flow-${base}-${shortHash(cluster.key)}`
                 : `flow-${base}`;
 
         const artifactIds = [...cluster.members].sort(byName);
@@ -897,11 +1024,12 @@ function buildGroups(
             .map((artifact) => artifact.name)
             .sort(byName);
         const receiveLocations = [...cluster.receiveLocations.keys()].sort(byName);
+        const receivePorts = [...new Set(cluster.receivePorts.values())].sort(byName);
         const sendPorts = [...cluster.sendPorts.keys()].sort(byName);
         const endpointNames = [
             ...new Set([
                 ...receiveLocations,
-                ...cluster.receivePorts.values(),
+                ...receivePorts,
                 ...sendPorts,
                 ...cluster.sendGroups.values(),
             ]),
@@ -934,23 +1062,20 @@ function buildGroups(
         let entryPoint: FlowGroup['entryPoint'];
         if (receiveLocations.length > 0) {
             entryPoint = { type: 'receive-location', name: receiveLocations[0] };
-        } else if (cluster.routePort) {
-            entryPoint = { type: 'receive-port', name: cluster.routePort };
+        } else if (receivePorts.length > 0) {
+            entryPoint = { type: 'receive-port', name: receivePorts[0] };
         } else if (primary) {
             entryPoint = { type: 'orchestration', name: primary.name };
         }
 
         const group: FlowGroup = {
             id,
-            name: roots.length > 0 ? humanizeName(baseName) : `${humanizeName(baseName)} Route`,
+            name: flowName,
             description: parts.join(' '),
-            category:
-                receiveLocations.length > 0 || cluster.routePort
-                    ? 'message-flow'
-                    : 'business-process',
+            category: receivePorts.length > 0 ? 'message-flow' : 'business-process',
             artifactIds,
             summary: {
-                receivePorts: receiveLocations.length || cluster.receivePorts.size,
+                receivePorts: receiveLocations.length || receivePorts.length,
                 orchestrations: roots.length,
                 maps: maps.length,
                 sendPorts: sendPorts.length,
@@ -975,26 +1100,23 @@ function explain(details: {
     artifactCount: number;
     groups: FlowGroup[];
     routes: number;
-    rootCount: number;
     sharedCount: number;
     ungroupedCount: number;
-    unattributedPorts: string[];
+    unlinkedPortCount: number;
     missingProjects: MissingProjectReference[];
 }): string {
     const sentences = [
         `Grouped ${details.artifactCount} artifacts deterministically into ${details.groups.length} flow(s): ` +
-            `${details.groups.length - details.routes} built from ${details.rootCount} orchestration(s) ` +
-            `joined only when they call, start or send directly to each other, and ${details.routes} messaging-only route(s).`,
+            `${details.groups.length - details.routes} orchestration flow(s), each with one entry orchestration and the orchestrations it calls, ` +
+            `and ${details.routes} messaging route(s) from a receive port directly to send ports.`,
         `Maps, schemas, pipelines, ports and projects belong to the flows that reference them; ` +
             `${details.sharedCount} artifact(s) used by several flows are shared and listed in each of them.`,
     ];
     if (details.ungroupedCount > 0) {
         sentences.push(`${details.ungroupedCount} artifact(s) are not referenced by any flow.`);
     }
-    if (details.unattributedPorts.length > 0) {
-        sentences.push(
-            `Ports not linked to a flow by orchestration bindings or subscription filters: ${listNames(details.unattributedPorts)}.`
-        );
+    if (details.unlinkedPortCount > 0) {
+        sentences.push(`${details.unlinkedPortCount} port(s) are not linked to any flow.`);
     }
     if (details.missingProjects.length > 0) {
         sentences.push(
@@ -1093,6 +1215,24 @@ export function compareInventoryWithGroups(
 }
 
 /**
+ * Ports in the binding files that no flow uses, for example because they route by a promoted
+ * property or serve orchestrations that are not in the source folder.
+ */
+export function findUnlinkedPorts(
+    artifacts: readonly ParsedArtifact[],
+    groups: readonly Pick<FlowGroup, 'endpointNames'>[]
+): string[] {
+    const used = new Set(
+        groups.flatMap((group) => group.endpointNames ?? []).map((name) => name.toLowerCase())
+    );
+    const ports = artifacts
+        .filter((artifact) => artifact.type === 'binding')
+        .map(readBinding)
+        .flatMap((binding) => [...binding.receivePorts.keys(), ...binding.sendPorts.keys()]);
+    return [...new Set(ports)].filter((port) => !used.has(port.toLowerCase())).sort(byName);
+}
+
+/**
  * Keep only the endpoints of an artifact that belong to a flow. Without endpoint names
  * (groups stored by older versions) every endpoint is kept.
  */
@@ -1101,7 +1241,7 @@ export function scopeEndpointsToFlow<R, S>(
     send: readonly S[],
     endpointNames: readonly string[] | undefined
 ): { receive: R[]; send: S[]; omitted: number } {
-    if (!endpointNames || endpointNames.length === 0) {
+    if (!endpointNames) {
         return { receive: [...receive], send: [...send], omitted: 0 };
     }
     const names = new Set(endpointNames.map((name) => name.toLowerCase()));

@@ -321,11 +321,46 @@ export class BizTalkOrchestrationParser extends AbstractParser implements IArtif
                     .flatMap((el) => this.findChildrenByType(el, 'DirectBindingAttribute')),
                 'PartnerService'
             ).filter((name) => !ownNames.includes(name));
+        const messageBoxPorts = ofType('PortDeclaration')
+            .filter((el) =>
+                this.findChildrenByType(el, 'DirectBindingAttribute').some(
+                    (binding) =>
+                        this.getPropertyValue(binding, 'DirectBindingType') === 'MessageBox'
+                )
+            )
+            .map((el) => this.getElementName(el, ''));
+        const onMessageBox = (el: Element) =>
+            messageBoxPorts.includes(this.getPropertyValue(el, 'PortName') ?? '');
+        const messageTypeOf = (el: Element) => {
+            const message = ofType('MessageDeclaration').find(
+                (declaration) =>
+                    this.getElementName(declaration, '') ===
+                    this.getPropertyValue(el, 'MessageName')
+            );
+            return (message && this.getPropertyValue(message, 'Type')) ?? '';
+        };
 
         return {
             orchestrations: valuesOf(ofType('Call', 'Exec'), 'Invokee', 'TypeName'),
             sendsTo: partnersOf('Uses'),
             receivesFrom: partnersOf('Implements'),
+            subscriptions: ofType('Receive')
+                .filter((el) => this.getPropertyValue(el, 'Activate') === 'True')
+                .filter(onMessageBox)
+                .map((el) => ({
+                    filter: this.findChildrenByType(el, 'DNFPredicate')
+                        .filter((term) => this.getPropertyValue(term, 'Operator') === 'Equals')
+                        .map((term) =>
+                            ['LHS', 'RHS']
+                                .map((side) => this.getPropertyValue(term, side))
+                                .join(' == ')
+                        )
+                        .join(' && '),
+                    messageType: messageTypeOf(el),
+                })),
+            publishes: [
+                ...new Set(ofType('Send').filter(onMessageBox).map(messageTypeOf).filter(Boolean)),
+            ],
             maps: valuesOf(ofType('Transform'), 'ClassName'),
             multiPartTypes: ofType('MultipartMessageType').map((el) => ({
                 name: `${namespace}.${this.getElementName(el, '')}`,
@@ -1242,6 +1277,8 @@ export class BizTalkOrchestrationParser extends AbstractParser implements IArtif
                     calledOrchestrations: orchInfo.references.orchestrations,
                     sendsToOrchestrations: orchInfo.references.sendsTo,
                     receivesFromOrchestrations: orchInfo.references.receivesFrom,
+                    messageBoxSubscriptions: orchInfo.references.subscriptions,
+                    messageBoxPublications: orchInfo.references.publishes,
                     usedMaps: orchInfo.references.maps,
                     multiPartTypes: orchInfo.references.multiPartTypes,
                     hasShapes: orchInfo.references.hasShapes,

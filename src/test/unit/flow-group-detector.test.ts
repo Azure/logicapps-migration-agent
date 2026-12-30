@@ -14,7 +14,7 @@ import {
     resolveGroupingMode,
     scopeEndpointsToFlow,
     simpleName,
-    subscribedReceivePorts,
+    readSubscription,
 } from '../../stages/discovery/FlowGroupDetector';
 import { ArtifactCategory, ParsedArtifact } from '../../stages/discovery/types';
 import { createEmptyIRDocument, IRDocument } from '../../ir/types';
@@ -63,7 +63,7 @@ const send = (name: string, adapterType: string, filter?: string) => ({
     sourceMapping: { biztalk: { adapterType, ...(filter ? { filter } : {}) } },
 });
 
-/** A BizTalk application with shared canonical schemas and one binding file for several flows. */
+/** A BizTalk application with a shared schema and one binding file for several flows. */
 function sampleApplication(): ParsedArtifact[] {
     return [
         artifact(
@@ -89,7 +89,7 @@ function sampleApplication(): ParsedArtifact[] {
                         orchestrationName: 'InvoiceNotification',
                         namespace: 'Contoso.Orchestrations',
                         messageTypes: [
-                            'Contoso.Cdm.Invoice',
+                            'Contoso.Shared.Invoice',
                             'Contoso.Schemas.Notification',
                             'System.Xml.XmlDocument',
                         ],
@@ -111,7 +111,9 @@ function sampleApplication(): ParsedArtifact[] {
             {
                 actions: [transform('Contoso.Maps.InvoiceToCustomer')],
                 extensions: {
-                    biztalk: { messageTypes: ['Contoso.Cdm.Invoice', 'Contoso.Schemas.Customer'] },
+                    biztalk: {
+                        messageTypes: ['Contoso.Shared.Invoice', 'Contoso.Schemas.Customer'],
+                    },
                 },
             }
         ),
@@ -125,7 +127,7 @@ function sampleApplication(): ParsedArtifact[] {
                     {
                         id: 'm1',
                         name: 'InvoiceToNotification',
-                        sourceSchema: 'Contoso.Cdm.Invoice',
+                        sourceSchema: 'Contoso.Shared.Invoice',
                         targetSchema: 'Contoso.Schemas.Notification',
                     },
                 ],
@@ -136,12 +138,12 @@ function sampleApplication(): ParsedArtifact[] {
                 {
                     id: 'm2',
                     name: 'InvoiceToCustomer',
-                    sourceSchema: '..\\Cdm\\Invoice.xsd',
+                    sourceSchema: '..\\Shared\\Invoice.xsd',
                     targetSchema: 'Contoso.Schemas.Customer',
                 },
             ],
         }),
-        artifact('schema-invoice', 'Invoice', 'schema', 'Cdm/Invoice.xsd'),
+        artifact('schema-invoice', 'Invoice', 'schema', 'Shared/Invoice.xsd'),
         artifact('schema-notification', 'Notification', 'schema', 'Schemas/Notification.xsd'),
         artifact('schema-customer', 'Customer', 'schema', 'Schemas/Customer.xsd'),
         artifact('schema-unused', 'Unused', 'schema', 'Schemas/Unused.xsd'),
@@ -155,14 +157,14 @@ function sampleApplication(): ParsedArtifact[] {
                 extensions: {
                     biztalk: {
                         projectReferences: [
-                            path.join(appRoot, 'Cdm', 'Cdm.btproj'),
-                            path.join(appRoot, 'Common', 'Common.btproj'),
+                            path.join(appRoot, 'Shared', 'Shared.btproj'),
+                            path.join(appRoot, 'Helpers', 'Helpers.btproj'),
                         ],
                     },
                 },
             }
         ),
-        artifact('project-cdm', 'Cdm', 'custom-code', 'Cdm/Cdm.btproj'),
+        artifact('project-shared', 'Shared', 'custom-code', 'Shared/Shared.btproj'),
         artifact('binding-app', 'Contoso.Application', 'binding', 'Deployment/Bindings.xml', {
             endpoints: {
                 receive: [
@@ -202,7 +204,7 @@ function sampleApplication(): ParsedArtifact[] {
 }
 
 describe('Deterministic flow group detection', () => {
-    it('groups call chains and messaging routes, sharing canonical schemas and bindings', () => {
+    it('groups call chains and messaging routes, sharing schemas and bindings', () => {
         const result = detectFlowGroups(sampleApplication());
 
         assert.equal(result.detectionMode, 'deterministic');
@@ -224,8 +226,8 @@ describe('Deterministic flow group detection', () => {
             'orch-invoice',
             'orch-send',
             'pipeline-receive',
-            'project-cdm',
             'project-orchestrations',
+            'project-shared',
             'schema-invoice',
             'schema-notification',
         ]);
@@ -252,8 +254,8 @@ describe('Deterministic flow group detection', () => {
         assert.deepEqual(customer.artifactIds, [
             'map-customer',
             'orch-customer',
-            'project-cdm',
             'project-orchestrations',
+            'project-shared',
             'schema-customer',
             'schema-invoice',
         ]);
@@ -271,22 +273,22 @@ describe('Deterministic flow group detection', () => {
 
         assert.deepEqual(result.sharedArtifactIds, [
             'binding-app',
-            'project-cdm',
             'project-orchestrations',
+            'project-shared',
             'schema-invoice',
         ]);
         assert.deepEqual(result.ungroupedArtifactIds, ['schema-unused']);
         assert.deepEqual(result.missingProjects, [
             {
-                project: 'Common',
-                path: path.join(appRoot, 'Common', 'Common.btproj'),
+                project: 'Helpers',
+                path: path.join(appRoot, 'Helpers', 'Helpers.btproj'),
                 referencedBy: ['Orchestrations'],
             },
         ]);
-        assert.match(result.explanation, /Ports not linked to a flow [^:]*: RP_Orphan\./);
+        assert.deepEqual(result.unlinkedPorts, ['RP_Orphan']);
         assert.match(
             result.explanation,
-            /Referenced projects missing from the source folder: Common/
+            /Referenced projects missing from the source folder: Helpers/
         );
     });
 
@@ -384,8 +386,8 @@ describe('Deterministic flow group detection', () => {
 
     it('matches project references written with either path separator', () => {
         const references = [
-            `${appRoot}/Cdm/Cdm.btproj`,
-            [appRoot, 'Common', 'Common.btproj'].join('\\'),
+            `${appRoot}/Shared/Shared.btproj`,
+            [appRoot, 'Helpers', 'Helpers.btproj'].join('\\'),
         ];
         const missing = findMissingProjectReferences([
             artifact(
@@ -397,11 +399,11 @@ describe('Deterministic flow group detection', () => {
                     extensions: { biztalk: { projectReferences: references } },
                 }
             ),
-            artifact('project-cdm', 'Cdm', 'custom-code', 'Cdm/Cdm.btproj'),
+            artifact('project-shared', 'Shared', 'custom-code', 'Shared/Shared.btproj'),
         ]);
         assert.deepEqual(
             missing.map((m) => m.project),
-            ['Common']
+            ['Helpers']
         );
     });
 
@@ -565,8 +567,47 @@ describe('Deterministic flow grouping of BizTalk source files', () => {
         `<xs:schema xmlns:b="http://schemas.microsoft.com/BizTalk/2003" xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:${name}">${annotations}<xs:element name="${name}" type="xs:string" /></xs:schema>`;
     const btproj = (assembly: string, items: string) =>
         `<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><PropertyGroup><AssemblyName>${assembly}</AssemblyName></PropertyGroup><ItemGroup>${items}</ItemGroup></Project>`;
-    const binding = (orchestration: string, port: string, pipeline = 'Contoso.Receive') =>
-        `<BindingInfo><ModuleRefCollection><ModuleRef Name="Contoso"><Services><Service Name="${orchestration}"><Ports><Port Name="Port_1" BindingOption="1"><ReceivePortRef Name="${port}" /></Port></Ports></Service></Services></ModuleRef></ModuleRefCollection><SendPortCollection /><ReceivePortCollection><ReceivePort Name="${port}" IsTwoWay="false"><ReceiveLocations><ReceiveLocation Name="${port}_File"><Address>C:\\in\\*.xml</Address><ReceiveLocationTransportType Name="FILE" /><ReceivePipeline Name="${pipeline}" FullyQualifiedName="${pipeline}, Contoso" Type="1" /></ReceiveLocation></ReceiveLocations></ReceivePort></ReceivePortCollection></BindingInfo>`;
+    const transforms = (maps: string[]) =>
+        `<Transforms>${maps.map((map) => `<Transform FullName="${map}" AssemblyQualifiedName="${map}, Contoso, Version=1.0.0.0" />`).join('')}</Transforms>`;
+    const subscribe = (property: string, value: string) =>
+        `&lt;Filter&gt;&lt;Group&gt;&lt;Statement Property="${property}" Operator="0" Value="${value}" /&gt;&lt;/Group&gt;&lt;/Filter&gt;`;
+    const receivePort = (name: string, { maps = [] as string[], pipeline = 'XMLReceive' } = {}) =>
+        `<ReceivePort Name="${name}" IsTwoWay="false"><ReceiveLocations><ReceiveLocation Name="${name}_File"><Address>C:\\in\\*.xml</Address><ReceiveLocationTransportType Name="FILE" /><ReceivePipeline Name="${pipeline}" FullyQualifiedName="${pipeline}, Contoso" Type="1" /></ReceiveLocation></ReceiveLocations>${transforms(maps)}</ReceivePort>`;
+    const sendPort = (name: string, { maps = [] as string[], filter = '' } = {}) =>
+        `<SendPort Name="${name}" IsStatic="true"><PrimaryTransport><Address>C:\\out</Address><TransportType Name="FILE" /></PrimaryTransport><Filter>${filter}</Filter>${transforms(maps)}</SendPort>`;
+    const sendPortGroup = (name: string, members: string[], filter = '') =>
+        `<DistributionList Name="${name}"><SendPorts>${members.map((member) => `<SendPortRef Name="${member}" />`).join('')}</SendPorts><Filter>${filter}</Filter></DistributionList>`;
+    /** Orchestration ports bound to `ReceivePortRef`, `SendPortRef` or `DistributionListRef`. */
+    const service = (
+        orchestration: string,
+        bound: Record<string, string> = {},
+        partnerPorts: string[] = []
+    ) =>
+        `<Service Name="${orchestration}"><Ports>${Object.entries(bound)
+            .map(([type, port]) => `<Port Name="${port}"><${type} Name="${port}" /></Port>`)
+            .join(
+                ''
+            )}</Ports><Roles><Role Name="Partners" RoleType="Uses"><EnlistedParties>${partnerPorts
+            .map(
+                (port) =>
+                    `<EnlistedParty Name="${port}"><Mappings><Mapping PortTypeName="Contoso.Send" OperationName="Send"><SendPortRef Name="${port}" /></Mapping></Mappings></EnlistedParty>`
+            )
+            .join('')}</EnlistedParties></Role></Roles></Service>`;
+    const bindings = ({
+        services = [] as string[],
+        send = [] as string[],
+        groups = [] as string[],
+        receive = [] as string[],
+    }) =>
+        '<?xml version="1.0" encoding="utf-8"?>\r\n<BindingInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
+        `<ModuleRefCollection><ModuleRef Name="Contoso"><Services>${services.join('')}</Services></ModuleRef></ModuleRefCollection>` +
+        `<SendPortCollection>${send.join('')}</SendPortCollection><DistributionListCollection>${groups.join('')}</DistributionListCollection>` +
+        `<ReceivePortCollection>${receive.join('')}</ReceivePortCollection></BindingInfo>`;
+    const binding = (orchestration: string, port: string, pipeline?: string) =>
+        bindings({
+            services: [service(orchestration, { ReceivePortRef: port })],
+            receive: [receivePort(port, { pipeline })],
+        });
 
     const detect = async (files: Record<string, string>) => {
         for (const [file, content] of Object.entries(files)) {
@@ -583,7 +624,15 @@ describe('Deterministic flow grouping of BizTalk source files', () => {
                 .relative(workspace, path.resolve(workspace, found?.sourcePath ?? ''))
                 .replace(/\\/g, '/');
         };
-        return { groups: detectFlowGroups(artifacts).groups, fileOf };
+        const result = detectFlowGroups(artifacts);
+        /** Flow name, entry, exits and files of each flow. */
+        const flows = result.groups.map((group) => [
+            group.name,
+            group.entryPoint?.name,
+            group.exitPoints?.map((exit) => exit.name) ?? [],
+            group.artifactIds.map(fileOf).sort(),
+        ]);
+        return { ...result, flows, fileOf };
     };
     /** Scan the files and return the files of each flow, by flow ID. */
     const groupFiles = async (files: Record<string, string>) => {
@@ -684,7 +733,7 @@ describe('Deterministic flow grouping of BizTalk source files', () => {
             'Unused.xsd': xsd('Unused'),
             'Receive.btp':
                 '<Document><PolicyFilePath>BTSReceivePolicy.xml</PolicyFilePath><Stages><Stage CategoryId="1"><Components><Component><Name>Microsoft.BizTalk.Component.FFDasmComp</Name><Properties><Property Name="DocumentSpecNames"><Value>Contoso.Batch|Contoso.Order</Value></Property></Properties></Component></Components></Stage></Stages></Document>',
-            'Bindings.xml': binding('Contoso.Receive', 'RP_Orders'),
+            'Bindings.xml': binding('Contoso.Receive', 'RP_Orders', 'Contoso.Receive'),
         });
         assert.deepEqual(flows, {
             'flow-receive': [
@@ -728,52 +777,248 @@ describe('Deterministic flow grouping of BizTalk source files', () => {
     });
 
     it('links ports defined in other binding files, whatever their names', async () => {
-        const services = (ports: string) =>
-            `<ModuleRefCollection><ModuleRef Name="Contoso"><Services><Service Name="Contoso.Receive"><Ports>${ports}</Ports></Service></Services></ModuleRef></ModuleRefCollection>`;
-        const sendPort = (name: string, filter = '') =>
-            `<SendPort Name="${name}" IsStatic="true"><PrimaryTransport><Address>C:\\out</Address><TransportType Name="FILE" /></PrimaryTransport><Filter>${filter}</Filter></SendPort>`;
-        const receivePort = (name: string) =>
-            `<ReceivePort Name="${name}" IsTwoWay="false"><ReceiveLocations><ReceiveLocation Name="${name}_File"><Address>C:\\in</Address><ReceiveLocationTransportType Name="FILE" /></ReceiveLocation></ReceiveLocations></ReceivePort>`;
-        const from = (port: string) =>
-            `&lt;Filter&gt;&lt;Group&gt;&lt;Statement Property="BTS.ReceivePortName" Operator="0" Value="${port}" /&gt;&lt;/Group&gt;&lt;/Filter&gt;`;
-        const file = (content: string) =>
-            `<?xml version="1.0" encoding="utf-8"?>\r\n<BindingInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">${content}</BindingInfo>`;
-        const { groups, fileOf } = await detect({
+        const from = (port: string) => ({ filter: subscribe('BTS.ReceivePortName', port) });
+        const { flows } = await detect({
             'Receive.odx': odx('Contoso', 'Receive', { body: expression }),
-            'Deploy/Orchestrations.xml': file(
-                services(
-                    '<Port Name="In"><ReceivePortRef Name="RP_Orders" /></Port><Port Name="Out"><SendPortRef Name="SP_Invoices" /></Port>'
-                )
-            ),
-            'Deploy/Ports.xml': file(
-                `<SendPortCollection>${sendPort('SP_Invoices')}</SendPortCollection><ReceivePortCollection>${receivePort('RP_Orders')}${receivePort('RP_Files')}</ReceivePortCollection>`
-            ),
-            'Deploy/Subscribers.xml': file(
-                `<SendPortCollection>${sendPort('SP_Archive', from('RP_Orders'))}${sendPort('SP_Files', from('RP_Files'))}</SendPortCollection>`
-            ),
+            'Deploy/Orchestrations.xml': bindings({
+                services: [
+                    service('Contoso.Receive', {
+                        ReceivePortRef: 'RP_Orders',
+                        SendPortRef: 'SP_Invoices',
+                    }),
+                ],
+            }),
+            'Deploy/Ports.xml': bindings({
+                send: [sendPort('SP_Invoices')],
+                receive: [receivePort('RP_Orders'), receivePort('RP_Files')],
+            }),
+            'Deploy/Subscribers.xml': bindings({
+                send: [
+                    sendPort('SP_Archive', from('RP_Orders')),
+                    sendPort('SP_Files', from('RP_Files')),
+                ],
+            }),
         });
-        const bindingFiles = ['Orchestrations', 'Ports', 'Subscribers'];
-        assert.deepEqual(
-            groups.map((group) => [
-                group.id,
-                group.entryPoint?.name,
-                group.exitPoints?.map((exit) => exit.name),
-                group.artifactIds.map(fileOf).sort(),
-            ]),
+        const [orchestrations, ports, subscribers] = ['Orchestrations', 'Ports', 'Subscribers'].map(
+            (name) => `Deploy/${name}.xml`
+        );
+        assert.deepEqual(flows, [
             [
-                [
-                    'flow-receive',
-                    'RP_Orders_File',
-                    ['SP_Archive', 'SP_Invoices'],
-                    [...bindingFiles.map((name) => `Deploy/${name}.xml`), 'Receive.odx'],
+                'Receive',
+                'RP_Orders_File',
+                ['SP_Archive', 'SP_Invoices'],
+                [orchestrations, ports, subscribers, 'Receive.odx'],
+            ],
+            ['RP Files Route', 'RP_Files_File', ['SP_Files'], [ports, subscribers]],
+        ]);
+    });
+
+    it('starts a flow with every entry orchestration and shares the ones several flows call', async () => {
+        const { flows, sharedArtifactIds, fileOf } = await detect({
+            'Order.odx': odx('Contoso', 'Order', { body: call('Contoso.HandleError') }),
+            'Invoice.odx': odx('Contoso', 'Invoice', { body: call('Contoso.HandleError') }),
+            'HandleError.odx': odx('Contoso', 'HandleError', { body: expression }),
+            // Orchestrations that call each other have no single entry
+            'Ping.odx': odx('Contoso', 'Ping', { body: call('Contoso.Pong') }),
+            'Pong.odx': odx('Contoso', 'Pong', { body: call('Contoso.Ping') }),
+            'Bindings.xml': bindings({
+                services: [
+                    service('Contoso.Order', { ReceivePortRef: 'RP_Orders' }),
+                    service('Contoso.HandleError', { SendPortRef: 'SP_Errors' }),
                 ],
-                [
-                    'flow-rp-files',
-                    'RP_Files_File',
-                    ['SP_Files'],
-                    ['Deploy/Ports.xml', 'Deploy/Subscribers.xml'],
+                send: [sendPort('SP_Errors')],
+                receive: [receivePort('RP_Orders')],
+            }),
+        });
+        assert.deepEqual(flows, [
+            [
+                'Invoice',
+                'Invoice',
+                ['SP_Errors'],
+                ['Bindings.xml', 'HandleError.odx', 'Invoice.odx'],
+            ],
+            [
+                'Order',
+                'RP_Orders_File',
+                ['SP_Errors'],
+                ['Bindings.xml', 'HandleError.odx', 'Order.odx'],
+            ],
+            ['Ping', 'Ping', [], ['Ping.odx', 'Pong.odx']],
+        ]);
+        assert.deepEqual(sharedArtifactIds?.map(fileOf).sort(), [
+            'Bindings.xml',
+            'HandleError.odx',
+        ]);
+    });
+
+    it('shows one route for a receive port that every environment file defines', async () => {
+        const environment = bindings({
+            send: [
+                sendPort('SP_Archive', { filter: subscribe('BTS.ReceivePortName', 'RP_Files') }),
+            ],
+            receive: [receivePort('RP_Files'), receivePort('RP_Unused')],
+        });
+        const { groups, flows, unlinkedPorts } = await detect({
+            'Bindings/Dev.xml': environment,
+            'Bindings/Prod.xml': environment,
+        });
+        assert.deepEqual(flows, [
+            [
+                'RP Files Route',
+                'RP_Files_File',
+                ['SP_Archive'],
+                ['Bindings/Dev.xml', 'Bindings/Prod.xml'],
+            ],
+        ]);
+        assert.equal(groups[0].id, 'flow-rp-files');
+        assert.deepEqual(unlinkedPorts, ['RP_Unused']);
+    });
+
+    it('adds the maps on ports and the members of send port groups', async () => {
+        const btm = (source: string, target: string) =>
+            `<mapsource Name="BizTalk Map"><SrcTree><Reference Location=".\\${source}.xsd" /></SrcTree><TrgTree><Reference Location=".\\${target}.xsd" /></TrgTree></mapsource>`;
+        const schemas = Object.fromEntries(
+            ['Purchase', 'Order', 'Shipment'].map((name) => [`${name}.xsd`, xsd(name)])
+        );
+        const { flows } = await detect({
+            ...schemas,
+            'PurchaseToOrder.btm': btm('Purchase', 'Order'),
+            'OrderToShipment.btm': btm('Order', 'Shipment'),
+            'Notify.odx': odx('Contoso', 'Notify', { body: expression }),
+            'Bindings.xml': bindings({
+                services: [service('Contoso.Notify', { DistributionListRef: 'Customers' })],
+                send: [
+                    sendPort('SP_Ship', {
+                        maps: ['Contoso.OrderToShipment'],
+                        filter: subscribe('BTS.MessageType', 'urn:Order#Order'),
+                    }),
+                    sendPort('SP_Mail'),
+                    sendPort('SP_Sms'),
                 ],
-            ]
+                groups: [sendPortGroup('Customers', ['SP_Mail', 'SP_Sms'])],
+                receive: [receivePort('RP_Purchases', { maps: ['Contoso.PurchaseToOrder'] })],
+            }),
+        });
+        assert.deepEqual(flows, [
+            ['Notify', 'Notify', ['SP_Mail', 'SP_Sms'], ['Bindings.xml', 'Notify.odx']],
+            [
+                'RP Purchases Route',
+                'RP_Purchases_File',
+                ['SP_Ship'],
+                [
+                    'Bindings.xml',
+                    'Order.xsd',
+                    'OrderToShipment.btm',
+                    'Purchase.xsd',
+                    'PurchaseToOrder.btm',
+                    'Shipment.xsd',
+                ],
+            ],
+        ]);
+    });
+
+    it('adds the ports of trading partners and ports that no binding file defines', async () => {
+        const { groups, flows } = await detect({
+            'Order.odx': odx('Contoso', 'Order', { body: expression }),
+            'Bindings.xml': bindings({
+                services: [
+                    service(
+                        'Contoso.Order',
+                        { ReceivePortRef: 'RP_Elsewhere', SendPortRef: 'Order_Dynamic' },
+                        ['SP_PartnerA', 'SP_PartnerB']
+                    ),
+                ],
+                send: [sendPort('SP_PartnerA'), sendPort('SP_PartnerB')],
+            }),
+        });
+        assert.deepEqual(flows, [
+            [
+                'Order',
+                'RP_Elsewhere',
+                ['Order_Dynamic', 'SP_PartnerA', 'SP_PartnerB'],
+                ['Bindings.xml', 'Order.odx'],
+            ],
+        ]);
+        assert.equal(groups[0].entryPoint?.type, 'receive-port');
+    });
+
+    it('links ports to orchestrations that use the MessageBox directly', async () => {
+        const port = (modifier: string, name: string) =>
+            shape(
+                'PortDeclaration',
+                { PortModifier: modifier, Name: name },
+                shape('DirectBindingAttribute', { DirectBindingType: 'MessageBox' })
+            );
+        const document = (type: string, name: string) =>
+            shape('MessageDeclaration', { Type: type, Name: name });
+        const start = (messageName: string, ...filter: string[]) =>
+            shape(
+                'Receive',
+                { Activate: 'True', PortName: 'In', MessageName: messageName },
+                ...filter
+            );
+        const pipeline =
+            '<Document><PolicyFilePath>BTSReceivePolicy.xml</PolicyFilePath><Stages><Stage CategoryId="1"><Components><Component><Name>Microsoft.BizTalk.Component.FFDasmComp</Name><Properties><Property Name="DocumentSpecName"><Value>Contoso.Order</Value></Property></Properties></Component></Components></Stage></Stages></Document>';
+        const { flows, unlinkedPorts } = await detect({
+            'Order.xsd': xsd('Order'),
+            'Receipt.xsd': xsd('Receipt'),
+            'ReceiveOrder.btp': pipeline,
+            'Process.odx': odx('Contoso', 'Process', {
+                messages:
+                    port('Implements', 'In') +
+                    port('Uses', 'Out') +
+                    document('Contoso.Order', 'Order_1') +
+                    document('Contoso.Receipt', 'Receipt_1'),
+                body:
+                    start('Order_1') + shape('Send', { PortName: 'Out', MessageName: 'Receipt_1' }),
+            }),
+            'Audit.odx': odx('Contoso', 'Audit', {
+                messages: port('Implements', 'In') + document('System.Xml.XmlDocument', 'Any'),
+                body: start(
+                    'Any',
+                    shape('DNFPredicate', {
+                        LHS: 'BTS.ReceivePortName',
+                        RHS: '&quot;Audit In&quot;',
+                        Operator: 'Equals',
+                    })
+                ),
+            }),
+            'Bindings.xml': bindings({
+                send: [
+                    sendPort('SP_Receipts', {
+                        filter: subscribe('BTS.MessageType', 'urn:Receipt#Receipt'),
+                    }),
+                    sendPort('SP_Vip', { filter: subscribe('Contoso.Properties.Vip', 'true') }),
+                ],
+                receive: [
+                    receivePort('RP_Orders', { pipeline: 'Contoso.ReceiveOrder' }),
+                    receivePort('Audit In'),
+                ],
+            }),
+        });
+        assert.deepEqual(flows, [
+            ['Audit', 'Audit In_File', [], ['Audit.odx', 'Bindings.xml']],
+            [
+                'Process',
+                'RP_Orders_File',
+                ['SP_Receipts'],
+                ['Bindings.xml', 'Order.xsd', 'Process.odx', 'Receipt.xsd', 'ReceiveOrder.btp'],
+            ],
+        ]);
+        // The source does not say which flow sets the promoted property
+        assert.deepEqual(unlinkedPorts, ['SP_Vip']);
+    });
+
+    it('adds the folder to the names of flows that share a name', async () => {
+        const process = (namespace: string) => odx(namespace, 'Process', { body: expression });
+        const { flows } = await detect({
+            'Sales/Orchestrations/Process.odx': process('Contoso.Sales'),
+            'Purchasing/Orchestrations/Process.odx': process('Contoso.Purchasing'),
+            'Notify.odx': odx('Contoso', 'Notify', { body: expression }),
+        });
+        assert.deepEqual(
+            flows.map(([name]) => name),
+            ['Notify', 'Process (Purchasing)', 'Process (Sales)']
         );
     });
 
@@ -804,15 +1049,15 @@ describe('Deterministic flow grouping of BizTalk source files', () => {
 
 describe('Flow group validation and scoping helpers', () => {
     const groups = [
-        { id: 'a', name: 'A', artifactIds: ['orch-a', 'schema-cdm', 'binding'] },
-        { id: 'b', name: 'B', artifactIds: ['orch-b', 'schema-cdm', 'binding', 'map-b'] },
+        { id: 'a', name: 'A', artifactIds: ['orch-a', 'schema-shared', 'binding'] },
+        { id: 'b', name: 'B', artifactIds: ['orch-b', 'schema-shared', 'binding', 'map-b'] },
     ];
     const connections = [
         {
-            fromId: 'schema-cdm',
+            fromId: 'schema-shared',
             toId: 'map-b',
             type: 'map-source-schema' as const,
-            evidence: 'cdm',
+            evidence: 'schema',
         },
         {
             fromId: 'binding',
@@ -830,7 +1075,7 @@ describe('Flow group validation and scoping helpers', () => {
     ];
 
     it('allows dependencies on shared artifacts but rejects other cross-group links', () => {
-        const shared = new Set(['schema-cdm', 'binding']);
+        const shared = new Set(['schema-shared', 'binding']);
         assert.deepEqual(findUndeclaredSharedArtifacts(groups, shared), []);
         assert.deepEqual(
             findCrossGroupDependencies(groups, connections, shared).map((d) => [
@@ -841,7 +1086,7 @@ describe('Flow group validation and scoping helpers', () => {
             [['A', 'B', 'orchestration-uses-map']]
         );
         assert.deepEqual(findUndeclaredSharedArtifacts(groups, new Set(['binding'])), [
-            { artifactId: 'schema-cdm', groups: ['A', 'B'] },
+            { artifactId: 'schema-shared', groups: ['A', 'B'] },
         ]);
     });
 
@@ -872,19 +1117,30 @@ describe('Flow group validation and scoping helpers', () => {
         );
         assert.equal(scoped.omitted, 2);
         assert.equal(scopeEndpointsToFlow(receiveEndpoints, sendEndpoints, undefined).omitted, 0);
+        // A flow without ports does not get the ports of other flows
+        assert.equal(scopeEndpointsToFlow(receiveEndpoints, sendEndpoints, []).omitted, 4);
     });
 
-    it('reads receive-port subscriptions from XML and text filters', () => {
+    it('reads receive ports and message types from XML and text filters', () => {
         assert.deepEqual(
-            subscribedReceivePorts(
+            readSubscription(
                 '<Filter><Group><Statement Property="BTS.ReceivePortName" Operator="0" Value="RP_A" />' +
                     '<Statement Property="BTS.MessageType" Operator="0" Value="x#y" /></Group>' +
                     '<Group><Statement Value="RP_B" Operator="0" Property="BTS.ReceivePortName" /></Group>' +
                     '<Group><Statement Property="BTS.ReceivePortName" Operator="1" Value="RP_C" /></Group></Filter>'
             ),
-            ['RP_A', 'RP_B']
+            { receivePorts: ['RP_A', 'RP_B'], messageTypes: [] }
         );
-        assert.deepEqual(subscribedReceivePorts('BTS.ReceivePortName == "RP_D"'), ['RP_D']);
+        assert.deepEqual(
+            readSubscription(
+                '<Filter><Group><Statement Property="BTS.MessageType" Operator="0" Value="urn:a#Order" /></Group></Filter>'
+            ),
+            { receivePorts: [], messageTypes: ['urn:a#Order'] }
+        );
+        assert.deepEqual(readSubscription('BTS.ReceivePortName == "Orders In"'), {
+            receivePorts: ['Orders In'],
+            messageTypes: [],
+        });
     });
 
     it('reports artifacts added or removed since grouping', () => {
@@ -905,8 +1161,8 @@ describe('Flow group validation and scoping helpers', () => {
             added: [],
             removed: [],
         });
-        assert.deepEqual(compareInventoryWithGroups(['x', 'z', 'cdm-schema'], grouped), {
-            added: ['cdm-schema'],
+        assert.deepEqual(compareInventoryWithGroups(['x', 'z', 'new-schema'], grouped), {
+            added: ['new-schema'],
             removed: ['y'],
         });
     });
@@ -919,7 +1175,7 @@ describe('Flow group validation and scoping helpers', () => {
             simpleName('Contoso.Pipelines.Rcv, Contoso.Pipelines, Version=1.0.0.0'),
             'rcv'
         );
-        assert.equal(simpleName('..\\Cdm\\Invoice.xsd'), 'invoice');
+        assert.equal(simpleName('..\\Shared\\Invoice.xsd'), 'invoice');
         assert.equal(simpleName('Contoso.Schemas.Order+OrderLine'), 'order');
         assert.equal(resolveGroupingMode(undefined, 'biztalk'), 'deterministic');
         assert.equal(resolveGroupingMode(undefined, 'mulesoft'), 'copilot');
