@@ -257,6 +257,16 @@ async function initializeServices(context: vscode.ExtensionContext): Promise<voi
     await stateManager.initialize(context);
     disposables.push(stateManager);
 
+    // Offer the BizTalk-only grouping commands only while the source is BizTalk
+    const updateBizTalkContext = () =>
+        void vscode.commands.executeCommand(
+            'setContext',
+            'logicAppsMigrationAgent.isBizTalk',
+            configService.isBizTalkSource()
+        );
+    updateBizTalkContext();
+    disposables.push(stateManager.onDidChangeState(updateBizTalkContext));
+
     // Initialize error handler
     const errorHandler = ErrorHandler.getInstance();
     errorHandler.initialize(context);

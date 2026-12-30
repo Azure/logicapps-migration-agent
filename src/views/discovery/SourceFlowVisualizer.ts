@@ -19,10 +19,12 @@ import { LoggingService } from '../../services/LoggingService';
 import { TelemetryService } from '../../services/TelemetryService';
 import { ParsedArtifact } from '../../stages/discovery/types';
 import { InventoryService } from '../../stages/discovery/InventoryService';
+import { InventoryArtifactInfo } from '../../stages/discovery/FlowGroupInventory';
 import { GeneratedFlowResult, FlowGroupsResult } from '../../services/LLMFlowGenerator';
 import { UserPrompts } from '../../constants/UserMessages';
 import { ChatPrompts } from '../../constants/ChatPrompts';
 import { ConfigurationService } from '../../services/ConfigurationService';
+import { renderBizTalkHome } from './BizTalkHome';
 
 // =============================================================================
 // Source Flow Visualizer
@@ -107,6 +109,13 @@ export class SourceFlowVisualizer implements vscode.Disposable {
      */
     public static buildFlowAnalysisPrompt(flowName: string, flowId: string): string {
         return ChatPrompts.flowAnalysis({ flowName, flowId });
+    }
+
+    private static lookupArtifact(id: string): InventoryArtifactInfo | undefined {
+        const item = InventoryService.getInstance().getItem(id);
+        return item
+            ? { name: item.name, type: item.category, sourcePath: item.sourcePath }
+            : undefined;
     }
 
     /**
@@ -205,6 +214,27 @@ export class SourceFlowVisualizer implements vscode.Disposable {
     }
 
     /**
+     * Store a complete set of detected flow groups and show Home. For BizTalk sources they
+     * replace earlier groups, and progress saved under unchanged flow IDs is kept.
+     */
+    public static async applyFlowGroups(
+        result: FlowGroupsResult,
+        extensionUri: vscode.Uri
+    ): Promise<void> {
+        const { DiscoveryCacheService } =
+            await import('../../stages/discovery/DiscoveryCacheService');
+        const discoveryCacheService = DiscoveryCacheService.getInstance();
+        const isBizTalk = ConfigurationService.getInstance().isBizTalkSource();
+        await discoveryCacheService.storeFlowGroups(result, isBizTalk);
+        SourceFlowVisualizer.setStaticCachedFlowGroups(
+            discoveryCacheService.getFlowGroups() ?? result,
+            isBizTalk
+        );
+        SourceFlowVisualizer.isInitialGenerating = false;
+        SourceFlowVisualizer.showFlowGroupSelector(extensionUri);
+    }
+
+    /**
      * Show a flow group selector page listing all detected flow groups.
      * The user picks a flow to analyse. If the flow is already discovered
      * (cached), it loads instantly; otherwise it triggers the agent.
@@ -243,6 +273,10 @@ export class SourceFlowVisualizer implements vscode.Disposable {
             const sourcePlatform = ConfigurationService.getInstance().getSourcePlatform();
             const migrationBannerHtml = SourceFlowVisualizer.getMigrationBannerHtml(sourcePlatform);
             const isAnyFlowBusy = SourceFlowVisualizer.isAnyFlowBusy;
+
+            const bizTalk = ConfigurationService.getInstance().isBizTalkSource()
+                ? renderBizTalkHome(flowGroups, SourceFlowVisualizer.lookupArtifact, isAnyFlowBusy)
+                : undefined;
 
             const flowCards = flowGroups.groups
                 .map((g) => {
@@ -357,17 +391,22 @@ export class SourceFlowVisualizer implements vscode.Disposable {
                         ? `<button class="btn btn-stop-flow" onclick="event.stopPropagation(); stopFlow('${g.id}')" title="Stop the running process for this flow (use if you stopped Copilot)">■ Stop</button>`
                         : '';
 
+                    const bizTalkCard = bizTalk?.card(g);
+
                     return `
-                    <div class="flow-card">
+                    <div class="flow-card"${bizTalkCard?.searchAttribute ?? ''}>
                         <div class="flow-card-header">
                             <span class="flow-name">${escapeHtml(g.name)}</span>
                             ${resetBtn}${stopBtn}
                         </div>
                         <div class="flow-desc">${escapeHtml(g.description)}</div>
+                        ${bizTalkCard?.route ?? ''}
                         <div class="flow-meta">
-                            <span class="meta-item">${artifactCount} artifacts</span>
+                            <span class="meta-item">${artifactCount} artifacts${bizTalkCard?.sharedCount ?? ''}</span>
                             <span class="meta-item">${escapeHtml(g.category)}</span>
+                            ${bizTalkCard?.flowId ?? ''}
                         </div>
+                        ${bizTalkCard?.artifacts ?? ''}
                         <div class="flow-steps">
                             ${analyseBtn}${stepArrow}${planBtn}${stepArrow}${createBtn}${stepArrow}${executeBtn}${stepArrow}${openBtn}
                         </div>
@@ -375,6 +414,10 @@ export class SourceFlowVisualizer implements vscode.Disposable {
                 })
                 .join('');
 
+            const standardHeader = `<div style="display:flex;justify-content:space-between;align-items:center;">
+        <h1>Discovered Logical Groups</h1>
+        <button class="btn btn-outline" onclick="refreshPage()" style="height:fit-content;">↻ Refresh</button>
+    </div>`;
             const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -628,24 +671,27 @@ export class SourceFlowVisualizer implements vscode.Disposable {
             display: flex;
             align-items: center;
         }
+        ${bizTalk?.styles ?? ''}
     </style>
 </head>
 <body>
-    <div style="display:flex;justify-content:space-between;align-items:center;">
-        <h1>Discovered Logical Groups</h1>
-        <button class="btn btn-outline" onclick="refreshPage()" style="height:fit-content;">↻ Refresh</button>
-    </div>
+    ${bizTalk?.header ?? standardHeader}
     ${migrationBannerHtml}
+    ${bizTalk?.missingProjects ?? ''}
     <p class="subtitle">Select a flow to analyse its architecture, components, and migration gaps.</p>
+    ${bizTalk?.explanation ?? ''}
     <div class="stats-bar">
         <div class="stat-pill"><span class="stat-count">${flowGroups.groups.length}</span> Total Flows</div>
         <div class="stat-pill"><span class="stat-count">${flowGroups.groups.filter((g) => g.discovered).length}</span> Analysed</div>
         <div class="stat-pill"><span class="stat-count">${flowGroups.groups.filter((g) => g.planned).length}</span> Planned</div>
         <div class="stat-pill"><span class="stat-count">${flowGroups.groups.filter((g) => g.converted).length}</span> Converted</div>
+        ${bizTalk?.sharedCount ?? ''}
     </div>
+    ${bizTalk?.filter ?? ''}
     ${flowCards}
     <script>
         const vscode = acquireVsCodeApi();
+        ${bizTalk?.script ?? ''}
         function selectFlow(flowId) {
             vscode.postMessage({ command: 'selectFlowFromSelector', data: flowId });
         }
@@ -906,8 +952,18 @@ export class SourceFlowVisualizer implements vscode.Disposable {
 
     /**
      * Store flow groups in the static cache and persist via DiscoveryCacheService.
+     * With `replace`, groups missing from the new result are dropped instead of merged back.
      */
-    public static setStaticCachedFlowGroups(flowGroups: FlowGroupsResult): void {
+    public static setStaticCachedFlowGroups(flowGroups: FlowGroupsResult, replace = false): void {
+        if (replace) {
+            this.cachedFlowGroupsResult = flowGroups;
+            LoggingService.getInstance().debug(
+                `[FlowViz] Replaced cached flow groups (${flowGroups.groups.length} groups)`
+            );
+            void vscode.commands.executeCommand('logicAppsMigrationAgent.refreshViews');
+            return;
+        }
+
         const existingMap = new Map(
             (this.cachedFlowGroupsResult?.groups ?? []).map((g) => [g.id, g])
         );
@@ -1600,6 +1656,18 @@ export class SourceFlowVisualizer implements vscode.Disposable {
             case 'refreshFlowGroupSelector': {
                 this.logger.debug('[FlowViz] User requested refresh of flow group selector');
                 SourceFlowVisualizer.showFlowGroupSelector(this.extensionUri);
+                break;
+            }
+
+            case 'redetectFlowGroups': {
+                void vscode.commands.executeCommand('logicAppsMigrationAgent.redetectFlowGroups');
+                break;
+            }
+
+            case 'exportFlowGroupInventory': {
+                void vscode.commands.executeCommand(
+                    'logicAppsMigrationAgent.exportFlowGroupInventory'
+                );
                 break;
             }
 

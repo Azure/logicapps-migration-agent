@@ -381,6 +381,8 @@ export class BizTalkProjectParser extends AbstractParser implements IProjectPars
         // Extract project references
         const projectReferences = this.extractProjectReferences(rootElement, projectDir);
 
+        const itemTypeNames = this.extractItemTypeNames(rootElement, projectDir);
+
         // Extract assembly references
         const assemblyReferences = this.extractAssemblyReferences(rootElement);
 
@@ -395,6 +397,7 @@ export class BizTalkProjectParser extends AbstractParser implements IProjectPars
             projectDirectory: projectDir,
             artifacts,
             projectReferences,
+            itemTypeNames,
             assemblyReferences,
         };
     }
@@ -469,11 +472,40 @@ export class BizTalkProjectParser extends AbstractParser implements IProjectPars
         for (const refElement of projectRefElements) {
             const include = getAttr(refElement, 'Include');
             if (include) {
-                references.push(path.resolve(projectDir, include));
+                references.push(this.resolveInclude(projectDir, include));
             }
         }
 
         return references;
+    }
+
+    /**
+     * Read the qualified type name of each project item. Bindings and orchestrations refer to
+     * artifacts by this name, which can differ from the file name.
+     */
+    private extractItemTypeNames(
+        rootElement: Element,
+        projectDir: string
+    ): { path: string; typeName: string }[] {
+        const items: { path: string; typeName: string }[] = [];
+        for (const element of getAllElements(rootElement, 'TypeName')) {
+            const item = element.parentNode as Element;
+            const include = getAttr(item, 'Include');
+            const typeName = element.textContent?.trim();
+            if (include && typeName) {
+                const namespace = getAllElements(item, 'Namespace')[0]?.textContent?.trim();
+                items.push({
+                    path: this.resolveInclude(projectDir, include),
+                    typeName: namespace ? `${namespace}.${typeName}` : typeName,
+                });
+            }
+        }
+        return items;
+    }
+
+    /** Project files use Windows separators; resolve them on any OS. */
+    private resolveInclude(projectDir: string, include: string): string {
+        return path.resolve(projectDir, include.replace(/[\\/]+/g, path.sep));
     }
 
     /**
@@ -570,6 +602,8 @@ export class BizTalkProjectParser extends AbstractParser implements IProjectPars
                     projectName: projectInfo.name,
                     projectNamespace: projectInfo.namespace,
                     assemblyVersion: projectInfo.version,
+                    projectReferences: [...projectInfo.projectReferences],
+                    itemTypeNames: projectInfo.itemTypeNames,
                 },
             },
         };

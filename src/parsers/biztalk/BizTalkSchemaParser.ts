@@ -179,6 +179,9 @@ export class BizTalkSchemaParser extends AbstractParser implements IArtifactPars
         // Parse imports and includes
         const imports = this.parseImports(rootElement);
         const includes = this.parseIncludes(rootElement);
+        const propertySchemas = getAllElements(rootElement, 'b:namespace')
+            .map((reference) => getAttr(reference, 'location'))
+            .filter((location): location is string => !!location);
 
         return {
             name,
@@ -191,6 +194,7 @@ export class BizTalkSchemaParser extends AbstractParser implements IArtifactPars
             flatFileAnnotations,
             imports,
             includes,
+            propertySchemas,
         };
     }
 
@@ -401,6 +405,7 @@ export class BizTalkSchemaParser extends AbstractParser implements IArtifactPars
                     schemaType: schemaInfo.schemaType,
                     promotedProperties: schemaInfo.promotedProperties.map((p) => p.name),
                     distinguishedFields: schemaInfo.distinguishedFields.map((f) => f.name),
+                    propertySchemas: schemaInfo.propertySchemas,
                     hasFlatFileAnnotations: schemaInfo.flatFileAnnotations !== undefined,
                 },
             },

@@ -64,6 +64,14 @@ export function getPlatformInfo(id: SourcePlatform): PlatformInfo | undefined {
 }
 
 /**
+ * True for BizTalk sources, the default until a platform is detected.
+ * Deterministic grouping checks this so other platforms keep their behavior.
+ */
+export function isBizTalkPlatform(platform: string | undefined): boolean {
+    return (platform || 'biztalk').toLowerCase() === 'biztalk';
+}
+
+/**
  * Check if a platform ID is supported.
  */
 export function isSupportedPlatform(id: string): id is SourcePlatform {

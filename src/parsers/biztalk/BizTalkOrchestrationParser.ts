@@ -13,6 +13,7 @@ import { IArtifactParser, ArtifactSummary } from '../IParser';
 import { ParseOptions, ParserCapabilities, ParseErrorCodes, ProgressCallback } from '../types';
 import {
     BizTalkOrchestrationInfo,
+    BizTalkOrchestrationReferences,
     BizTalkShape,
     BizTalkReceiveShape,
     BizTalkSendShape,
@@ -203,6 +204,7 @@ export class BizTalkOrchestrationParser extends AbstractParser implements IArtif
 
         // Get module/namespace name
         const namespace = this.getElementName(moduleElement, 'Unknown');
+        const references = this.parseReferences(moduleElement, namespace);
 
         // Find the ServiceDeclaration (orchestration)
         const serviceElement = this.findChildByType(moduleElement, 'ServiceDeclaration');
@@ -228,6 +230,7 @@ export class BizTalkOrchestrationParser extends AbstractParser implements IArtif
                     variables: [],
                     correlationTypes: this.parseCorrelationTypes(moduleElement, errors),
                     correlationSets: [],
+                    references,
                     isServiceLink: true,
                     description: this.getPropertyValue(methodMessageTypeElement, 'Description'),
                 };
@@ -249,6 +252,7 @@ export class BizTalkOrchestrationParser extends AbstractParser implements IArtif
                 variables: [],
                 correlationTypes: this.parseCorrelationTypes(moduleElement, errors),
                 correlationSets: [],
+                references,
                 isServiceLink: true,
                 description: this.getPropertyValue(moduleElement, 'Description'),
             };
@@ -281,8 +285,90 @@ export class BizTalkOrchestrationParser extends AbstractParser implements IArtif
             variables,
             correlationTypes,
             correlationSets,
+            references,
             isServiceLink: false,
             description: this.getPropertyValue(serviceElement, 'Description'),
+        };
+    }
+
+    /**
+     * Collect what an orchestration file refers to and declares, at any nesting level.
+     */
+    private parseReferences(
+        moduleElement: Element,
+        namespace: string
+    ): BizTalkOrchestrationReferences {
+        const elements = getAllElements(moduleElement, 'om:Element');
+        const ofType = (...types: string[]) =>
+            elements.filter((el) => types.includes(getAttr(el, 'Type') || ''));
+        const valuesOf = (found: Element[], ...properties: string[]) => [
+            ...new Set(
+                found
+                    .map((el) =>
+                        properties.map((name) => this.getPropertyValue(el, name)).find(Boolean)
+                    )
+                    .filter((value): value is string => !!value)
+            ),
+        ];
+        const ownNames = ofType('ServiceDeclaration').map(
+            (el) => `${namespace}.${this.getElementName(el, '')}`
+        );
+        // The port that owns the binding names its own orchestration, so only others are partners
+        const partnersOf = (portModifier: string) =>
+            valuesOf(
+                ofType('PortDeclaration')
+                    .filter((el) => this.getPropertyValue(el, 'PortModifier') === portModifier)
+                    .flatMap((el) => this.findChildrenByType(el, 'DirectBindingAttribute')),
+                'PartnerService'
+            ).filter((name) => !ownNames.includes(name));
+        const messageBoxPorts = ofType('PortDeclaration')
+            .filter((el) =>
+                this.findChildrenByType(el, 'DirectBindingAttribute').some(
+                    (binding) =>
+                        this.getPropertyValue(binding, 'DirectBindingType') === 'MessageBox'
+                )
+            )
+            .map((el) => this.getElementName(el, ''));
+        const onMessageBox = (el: Element) =>
+            messageBoxPorts.includes(this.getPropertyValue(el, 'PortName') ?? '');
+        const messageTypeOf = (el: Element) => {
+            const message = ofType('MessageDeclaration').find(
+                (declaration) =>
+                    this.getElementName(declaration, '') ===
+                    this.getPropertyValue(el, 'MessageName')
+            );
+            return (message && this.getPropertyValue(message, 'Type')) ?? '';
+        };
+
+        return {
+            orchestrations: valuesOf(ofType('Call', 'Exec'), 'Invokee', 'TypeName'),
+            sendsTo: partnersOf('Uses'),
+            receivesFrom: partnersOf('Implements'),
+            subscriptions: ofType('Receive')
+                .filter((el) => this.getPropertyValue(el, 'Activate') === 'True')
+                .filter(onMessageBox)
+                .map((el) => ({
+                    filter: this.findChildrenByType(el, 'DNFPredicate')
+                        .filter((term) => this.getPropertyValue(term, 'Operator') === 'Equals')
+                        .map((term) =>
+                            ['LHS', 'RHS']
+                                .map((side) => this.getPropertyValue(term, side))
+                                .join(' == ')
+                        )
+                        .join(' && '),
+                    messageType: messageTypeOf(el),
+                })),
+            publishes: [
+                ...new Set(ofType('Send').filter(onMessageBox).map(messageTypeOf).filter(Boolean)),
+            ],
+            maps: valuesOf(ofType('Transform'), 'ClassName'),
+            multiPartTypes: ofType('MultipartMessageType').map((el) => ({
+                name: `${namespace}.${this.getElementName(el, '')}`,
+                partTypes: valuesOf(this.findChildrenByType(el, 'PartDeclaration'), 'ClassName'),
+            })),
+            hasShapes: ofType('ServiceBody').some(
+                (body) => getAllElements(body, 'om:Element').length > 0
+            ),
         };
     }
 
@@ -1188,6 +1274,14 @@ export class BizTalkOrchestrationParser extends AbstractParser implements IArtif
                     messageTypes: orchInfo.messages
                         .map((m) => m.messageTypeName)
                         .filter((t) => t && t !== 'System.Xml.XmlDocument'),
+                    calledOrchestrations: orchInfo.references.orchestrations,
+                    sendsToOrchestrations: orchInfo.references.sendsTo,
+                    receivesFromOrchestrations: orchInfo.references.receivesFrom,
+                    messageBoxSubscriptions: orchInfo.references.subscriptions,
+                    messageBoxPublications: orchInfo.references.publishes,
+                    usedMaps: orchInfo.references.maps,
+                    multiPartTypes: orchInfo.references.multiPartTypes,
+                    hasShapes: orchInfo.references.hasShapes,
                 },
             },
         };

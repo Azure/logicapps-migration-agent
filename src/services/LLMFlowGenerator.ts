@@ -10,6 +10,12 @@
  */
 
 import { ParsedArtifact } from '../stages/discovery/types';
+import {
+    importedSchemaReferences,
+    orchestrationReferences,
+    simpleName,
+} from '../stages/discovery/FlowGroupDetector';
+import { isBizTalkPlatform } from '../types/platforms';
 
 /**
  * Component detail for educational view
@@ -132,6 +138,23 @@ export interface FlowGroup {
         name: string;
         messageType?: string;
     }[];
+    /**
+     * Receive locations/ports, send ports and send port groups that belong to this flow.
+     * Binding files hold the ports of a whole application, so this scopes them per flow.
+     */
+    endpointNames?: string[];
+}
+
+/**
+ * A source project referenced by a scanned project but missing from the scanned folder.
+ */
+export interface MissingProjectReference {
+    /** Referenced project name (file name without extension) */
+    project: string;
+    /** Path recorded in the referencing project */
+    path: string;
+    /** Projects that reference it */
+    referencedBy: string[];
 }
 
 /**
@@ -144,12 +167,23 @@ export interface FlowGroupsResult {
     ungroupedArtifactIds: string[];
     /** Overall explanation of the grouping */
     explanation: string;
+    /**
+     * Artifacts used by more than one flow (e.g. common orchestrations, schemas, binding files).
+     * They are listed in every group that uses them instead of forcing those flows to merge.
+     */
+    sharedArtifactIds?: string[];
+    /** Receive and send ports in the binding files that no flow uses */
+    unlinkedPorts?: string[];
+    /** Referenced source projects that were not found in the scanned folder */
+    missingProjects?: MissingProjectReference[];
+    /** How the groups were produced */
+    detectionMode?: 'deterministic' | 'copilot';
 }
 
 /**
  * A deterministic connection between two artifacts discovered from IR data
  */
-interface ArtifactConnection {
+export interface ArtifactConnection {
     fromId: string;
     toId: string;
     type:
@@ -157,6 +191,7 @@ interface ArtifactConnection {
         | 'message-type-subscription'
         | 'map-source-schema'
         | 'map-target-schema'
+        | 'schema-reference'
         | 'orchestration-uses-map'
         | 'orchestration-calls'
         | 'shared-namespace'
@@ -171,6 +206,20 @@ interface ArtifactConnection {
  */
 interface ArtifactConnectionGraph {
     connections: ArtifactConnection[];
+}
+
+function isBizTalkArtifact(artifact: ParsedArtifact): boolean {
+    return isBizTalkPlatform(artifact.ir.metadata?.source?.platform);
+}
+
+/**
+ * Whether an artifact's schema reference names a schema. BizTalk references are compared by exact
+ * name, because substring matches link "Order" to "PurchaseOrder".
+ */
+function referencesSchema(from: ParsedArtifact, reference: string, schemaKey: string): boolean {
+    return isBizTalkArtifact(from)
+        ? simpleName(reference) === simpleName(schemaKey)
+        : reference.includes(schemaKey) || schemaKey.includes(reference.replace(/.*\//, ''));
 }
 
 /**
@@ -512,16 +561,15 @@ export class LLMFlowGenerator {
         for (const a of artifacts) {
             if (a.ir.maps) {
                 for (const map of a.ir.maps) {
-                    const sourceRef = map.source?.schemaRef;
-                    const targetRef = map.target?.schemaRef;
+                    // BizTalk maps record their trees as sourceSchema/targetSchema
+                    const btmMap = map as { sourceSchema?: string; targetSchema?: string };
+                    const sourceRef = map.source?.schemaRef || btmMap.sourceSchema;
+                    const targetRef = map.target?.schemaRef || btmMap.targetSchema;
 
                     if (sourceRef) {
                         // Find artifacts that define this source schema
                         for (const [schemaKey, schemaArtifactIds] of artifactsBySchema) {
-                            if (
-                                sourceRef.includes(schemaKey) ||
-                                schemaKey.includes(sourceRef.replace(/.*\//, ''))
-                            ) {
+                            if (referencesSchema(a, sourceRef, schemaKey)) {
                                 for (const saId of schemaArtifactIds) {
                                     if (saId !== a.id) {
                                         connections.push({
@@ -538,10 +586,7 @@ export class LLMFlowGenerator {
 
                     if (targetRef) {
                         for (const [schemaKey, schemaArtifactIds] of artifactsBySchema) {
-                            if (
-                                targetRef.includes(schemaKey) ||
-                                schemaKey.includes(targetRef.replace(/.*\//, ''))
-                            ) {
+                            if (referencesSchema(a, targetRef, schemaKey)) {
                                 for (const saId of schemaArtifactIds) {
                                     if (saId !== a.id) {
                                         connections.push({
@@ -552,6 +597,26 @@ export class LLMFlowGenerator {
                                         });
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── Connection Type 2b: BizTalk schemas using other schemas, such as property schemas ──
+        for (const a of artifacts.filter(isBizTalkArtifact)) {
+            for (const reference of importedSchemaReferences(a)) {
+                for (const [schemaKey, schemaArtifactIds] of artifactsBySchema) {
+                    if (referencesSchema(a, reference, schemaKey)) {
+                        for (const saId of schemaArtifactIds) {
+                            if (saId !== a.id) {
+                                connections.push({
+                                    fromId: a.id,
+                                    toId: saId,
+                                    type: 'schema-reference',
+                                    evidence: `Schema uses schema "${reference}" defined in this artifact`,
+                                });
                             }
                         }
                     }
@@ -642,63 +707,33 @@ export class LLMFlowGenerator {
         }
 
         // ── Connection Type 6: Orchestration-to-orchestration calls ──
-        // Detect Call Orchestration / Start Orchestration from IR actions
+        // Detect calls, starts and ports bound directly to another orchestration
         for (const a of artifacts) {
             if (a.type !== 'orchestration') {
                 continue;
             }
-            const allActions = this.collectAllActions(a.ir.actions || []);
-            for (const action of allActions) {
-                const sourceMapping = action.sourceMapping as
-                    | {
-                          biztalk?: {
-                              shapeType?: string;
-                              calledOrchestration?: string;
-                              startedOrchestration?: string;
-                          };
-                      }
-                    | undefined;
-                const biztalk = sourceMapping?.biztalk;
-                if (!biztalk) {
-                    continue;
-                }
-
-                let targetOrchName: string | undefined;
-                if (biztalk.shapeType === 'CallOrchestration' && biztalk.calledOrchestration) {
-                    targetOrchName = biztalk.calledOrchestration;
-                } else if (
-                    biztalk.shapeType === 'StartOrchestration' &&
-                    biztalk.startedOrchestration
-                ) {
-                    targetOrchName = biztalk.startedOrchestration;
-                } else if (action.type === 'call-workflow') {
-                    const config = (action as { config?: { workflowName?: string } }).config;
-                    targetOrchName = config?.workflowName;
-                }
-
-                if (targetOrchName) {
-                    // Match by artifact name (short or fully-qualified)
-                    for (const other of artifacts) {
-                        if (other.id === a.id || other.type !== 'orchestration') {
-                            continue;
-                        }
-                        // Match: exact name, or target ends with the artifact name, or artifact name ends with the target
-                        const otherName = other.name;
-                        if (
-                            targetOrchName === otherName ||
-                            targetOrchName.endsWith('.' + otherName) ||
-                            targetOrchName.endsWith('/' + otherName) ||
-                            otherName.endsWith('.' + targetOrchName) ||
-                            targetOrchName.includes(otherName) ||
-                            otherName.includes(targetOrchName)
-                        ) {
-                            connections.push({
-                                fromId: a.id,
-                                toId: other.id,
-                                type: 'orchestration-calls',
-                                evidence: `Orchestration "${a.name}" calls orchestration "${other.name}" (${biztalk.shapeType || 'call-workflow'}: "${targetOrchName}")`,
-                            });
-                        }
+            const { calls, callers } = orchestrationReferences(a);
+            for (const linkedName of [...calls, ...callers]) {
+                for (const other of artifacts) {
+                    if (other.id === a.id || other.type !== 'orchestration') {
+                        continue;
+                    }
+                    // Match exact or namespace-qualified names only; substring matches
+                    // ("Order" vs "OrderStatus") create false call chains.
+                    const otherName = other.name;
+                    if (
+                        linkedName === otherName ||
+                        linkedName.endsWith('.' + otherName) ||
+                        linkedName.endsWith('/' + otherName) ||
+                        otherName.endsWith('.' + linkedName)
+                    ) {
+                        const [from, to] = calls.includes(linkedName) ? [a, other] : [other, a];
+                        connections.push({
+                            fromId: from.id,
+                            toId: to.id,
+                            type: 'orchestration-calls',
+                            evidence: `Orchestration "${from.name}" calls or sends to orchestration "${to.name}" ("${linkedName}")`,
+                        });
                     }
                 }
             }
@@ -736,8 +771,8 @@ export class LLMFlowGenerator {
                         targetName.endsWith('.' + other.name) ||
                         targetName.endsWith('/' + other.name) ||
                         other.name.endsWith('.' + targetName) ||
-                        other.name.includes(targetName) ||
-                        targetName.includes(other.name)
+                        (!isBizTalkArtifact(a) &&
+                            (other.name.includes(targetName) || targetName.includes(other.name)))
                     ) {
                         connections.push({
                             fromId: a.id,

@@ -10,6 +10,8 @@ import { PlatformDetector } from '../../stages/discovery/PlatformDetector';
 import { PlanningService } from '../../stages/planning/PlanningService';
 import { PlanningCacheService } from '../../stages/planning/PlanningCacheService';
 import { ConversionService } from '../../stages/conversion/ConversionService';
+import { StateManager } from '../../services/StateManager';
+import { SourcePlatform } from '../../types/platforms';
 
 export const generatedAt = '2026-01-01T00:00:00.000Z';
 let parsersInitialized = false;
@@ -26,6 +28,12 @@ export function createWorkspace(): string {
         parsersInitialized = true;
     }
     return workspace;
+}
+
+export async function setSourcePlatform(platform: SourcePlatform | undefined): Promise<void> {
+    await StateManager.getInstance().updateState((draft) => {
+        draft.sourcePlatform = platform;
+    });
 }
 
 export function disposeWorkspace(workspace: string): void {

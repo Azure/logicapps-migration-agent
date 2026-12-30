@@ -72,6 +72,19 @@ Discovery → Planning → Conversion → Validation → Deployment
 4. Select your source folder when prompted (or use the command palette: `Logic Apps Migration Agent: Select Source Folder`)
 5. Follow the guided 5-stage workflow
 
+### Logical groups (BizTalk)
+
+After discovery, the extension groups BizTalk artifacts into logical flows without Copilot, in seconds, and returns the same groups and IDs for the same source:
+
+- Every orchestration that no other one calls starts a flow, named after it, with the orchestrations it calls, starts or sends to directly. A receive port that only feeds send ports is a flow of its own.
+- Ports belong to a flow when they are bound to its orchestrations, or when a subscription filter links them by receive port name or message type. Ports can be split over several binding files, or repeated in one file per environment. Home lists the ports that cannot be linked.
+- Maps, message schemas, pipelines and projects belong to the flows that reference them. Artifacts used by several flows — for example common orchestrations and schemas, or one application binding file — are **shared**: they appear in each flow that uses them instead of merging flows, and analysis of a flow only covers its own ports.
+- Referenced projects missing from the source folder are reported right away. After adding them, **Rescan Artifacts** offers to re-detect groups; flows that keep their ID keep their analysis, plan and conversion progress. You can also run **Re-detect Logical Groups** at any time.
+
+Each Home card shows the flow's entry (receive location), orchestrations and exits (send ports), its ID, and an expandable artifact list with shared artifacts marked. Filter the cards by flow, orchestration, port, schema or map name, and use **Export Inventory** to save a Markdown map of every group with its ports and artifacts, and of everything that belongs to no group.
+
+Set `logicAppsMigrationAgent.discovery.groupingMode` to `copilot` to let Copilot group the artifacts instead, starting from the same result. Copilot also takes over when a source has no orchestrations or routes to group. MuleSoft and TIBCO sources are always grouped by Copilot.
+
 ### Decision-first planning
 
 Planning resolves important choices before generating workflow definitions. It reuses discovery results and saved answers, asks a short hosting question when no explicit deployment setting exists, then asks only consequential unresolved questions (typically broker choice and/or preserve-code versus native-first modernization). Minor, behavior-preserving mappings are chosen automatically. Canceling pauses planning without inventing answers; already answered choices are saved.
@@ -119,6 +132,7 @@ Configure via `Settings > Extensions > Logic Apps Migration Agent`:
 | `logicAppsMigrationAgent.azure.subscriptionId` | Azure subscription ID for deployment              | (empty)                              |
 | `logicAppsMigrationAgent.azure.resourceGroup`  | Azure resource group for provisioning and testing | `integration-migration-tool-test-rg` |
 | `logicAppsMigrationAgent.azure.location`       | Azure region for provisioning resources           | `eastus`                             |
+| `logicAppsMigrationAgent.discovery.groupingMode` | BizTalk only: how logical groups are detected, `deterministic` (without Copilot) or `copilot` | `deterministic` |
 
 ## Command Palette
 
@@ -127,6 +141,8 @@ Configure via `Settings > Extensions > Logic Apps Migration Agent`:
 | `Logic Apps Migration Agent: Select Source Folder` | Start migration by selecting a source project folder |
 | `Logic Apps Migration Agent: Reset Migration`      | Reset all migration state and start over             |
 | `Logic Apps Migration Agent: Show Extension Logs`  | Open the extension output channel for debugging      |
+| `Logic Apps Migration Agent: Re-detect Logical Groups` | BizTalk only: re-group the current inventory, keeping progress of flows whose ID is unchanged |
+| `Logic Apps Migration Agent: Export Logical Group Inventory` | BizTalk only: save a Markdown map of every logical group with its ports and artifacts |
 
 ## Architecture
 
