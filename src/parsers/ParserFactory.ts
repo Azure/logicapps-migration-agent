@@ -97,6 +97,10 @@ export class ParserFactory {
                 platform: 'tibco',
                 patterns: ['tibco.xml', '*.process', '*.bwp'],
             },
+            {
+                platform: 'iib',
+                patterns: ['*.msgflow', '*.subflow', '*.esql', 'application.descriptor'],
+            },
         ];
 
         for (const indicator of indicators) {

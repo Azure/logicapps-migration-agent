@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?><mappingRoot xmlns="http://www.ibm.com/2008/ccl/Mapping" domainID="com.ibm.msl.mapping.xml" domainIDExtension="mb" mainMap="true" targetNamespace="default" version="8.0.5.0" xmlns:map="default">
+    <input path="/OrderSchema.xsd"/>
+    <output path="/ShipmentSchema.xsd"/>
+    <generation engine="xquery"/>
+    <mappingDeclaration name="OrderToShipment">
+        <input path="mb:msg(Order,assembly,JSON,Properties)" var="Order"/>
+        <output path="mb:msg(Shipment,assembly,XMLNSC,Properties)" var="Shipment"/>
+        <move>
+            <input path="$Order/Order/id"/>
+            <output path="$Shipment/Shipment/orderRef"/>
+        </move>
+        <move>
+            <input path="$Order/Order/address"/>
+            <output path="$Shipment/Shipment/destination"/>
+        </move>
+        <assign value="PRIORITY">
+            <output path="$Shipment/Shipment/service"/>
+        </assign>
+    </mappingDeclaration>
+</mappingRoot>

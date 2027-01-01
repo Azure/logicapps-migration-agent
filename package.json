@@ -1,7 +1,7 @@
 {
     "name": "logicapps-migration-agent",
     "displayName": "Logic Apps Migration Agent",
-    "description": "Migrate BizTalk, MuleSoft, and other integration platforms to Azure Logic Apps Standard with AI-powered agent",
+    "description": "Migrate BizTalk, MuleSoft, TIBCO, IBM IIB/ACE, and other integration platforms to Azure Logic Apps Standard with AI-powered agent",
     "version": "1.18.1",
     "aiKey": "setInGitHubBuild",
     "publisher": "ms-azuretools",
@@ -19,6 +19,8 @@
         "biztalk",
         "mulesoft",
         "tibco",
+        "iib",
+        "app-connect-enterprise",
         "azure",
         "logic-apps",
         "migration",
@@ -44,7 +46,9 @@
         "workspaceContains:**/pom.xml",
         "workspaceContains:**/mule-*.xml",
         "workspaceContains:**/tibco.xml",
-        "workspaceContains:**/*.process"
+        "workspaceContains:**/*.process",
+        "workspaceContains:**/*.msgflow",
+        "workspaceContains:**/*.subflow"
     ],
     "main": "./dist/extension.js",
     "contributes": {

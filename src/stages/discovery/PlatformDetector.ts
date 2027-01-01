@@ -55,6 +55,7 @@ export class PlatformDetector implements vscode.Disposable {
         this.detectors.set('biztalk', new BizTalkDetector());
         this.detectors.set('mulesoft', new MuleSoftDetector());
         this.detectors.set('tibco', new TIBCODetector());
+        this.detectors.set('iib', new IIBDetector());
     }
 
     /**
@@ -172,7 +173,7 @@ export class PlatformDetector implements vscode.Disposable {
         }
 
         // Add all platforms
-        const allPlatforms: SourcePlatformType[] = ['biztalk', 'mulesoft', 'tibco'];
+        const allPlatforms: SourcePlatformType[] = ['biztalk', 'mulesoft', 'tibco', 'iib'];
 
         for (const platform of allPlatforms) {
             if (
@@ -228,6 +229,7 @@ export class PlatformDetector implements vscode.Disposable {
             biztalk: 'BizTalk Server',
             mulesoft: 'MuleSoft Anypoint',
             tibco: 'TIBCO BusinessWorks',
+            iib: 'IBM Integration Bus / ACE',
             generic: 'Generic/Other',
         };
         return names[platform] || platform;
@@ -241,6 +243,7 @@ export class PlatformDetector implements vscode.Disposable {
             'BizTalk Server': 'biztalk',
             'MuleSoft Anypoint': 'mulesoft',
             'TIBCO BusinessWorks': 'tibco',
+            'IBM Integration Bus / ACE': 'iib',
             'Generic/Other': 'generic',
         };
         return mapping[displayName] || 'generic';
@@ -678,6 +681,105 @@ class TIBCODetector extends BasePlatformDetector {
 
         return {
             platform: 'tibco',
+            version,
+            confidence: Math.min(confidence, 100),
+            indicators,
+            alternativePlatforms: [],
+        };
+    }
+}
+
+/**
+ * IBM Integration Bus (IIB) / App Connect Enterprise (ACE) platform detector.
+ */
+class IIBDetector extends BasePlatformDetector {
+    readonly platform: SourcePlatformType = 'iib';
+
+    async detect(folderPath: string): Promise<PlatformDetectionResult | null> {
+        const indicators: PlatformIndicator[] = [];
+        let confidence = 0;
+        let version: string | undefined;
+
+        // Broker schema folders nest flows and ESQL several levels deep.
+        const depth = 4;
+
+        const flowFiles = await this.findFiles(folderPath, ['*.msgflow', '*.subflow'], depth);
+        if (flowFiles.length > 0) {
+            confidence += 50;
+            indicators.push({
+                platform: 'iib',
+                indicatorType: 'file-extension',
+                match: `${flowFiles.length} message flow/subflow file(s)`,
+                confidence: 'high',
+            });
+        }
+
+        const descriptors = await this.findFiles(
+            folderPath,
+            [
+                'application.descriptor',
+                'library.descriptor',
+                'restapi.descriptor',
+                'service.descriptor',
+                'policy.descriptor',
+            ],
+            depth
+        );
+        if (descriptors.length > 0) {
+            confidence += 35;
+            indicators.push({
+                platform: 'iib',
+                indicatorType: 'config-file',
+                match: `${descriptors.length} IIB/ACE project descriptor(s)`,
+                confidence: 'high',
+            });
+        }
+
+        const esqlFiles = await this.findFiles(folderPath, ['*.esql'], depth);
+        if (esqlFiles.length > 0) {
+            confidence += 25;
+            indicators.push({
+                platform: 'iib',
+                indicatorType: 'file-extension',
+                match: `${esqlFiles.length} ESQL file(s)`,
+                confidence: 'high',
+            });
+        }
+
+        const aceConfig = await this.findFiles(
+            folderPath,
+            ['*.policyxml', 'server.conf.yaml'],
+            depth
+        );
+        if (aceConfig.length > 0) {
+            confidence += 10;
+            version = 'ACE 11+';
+            indicators.push({
+                platform: 'iib',
+                indicatorType: 'config-file',
+                match: `${aceConfig.length} ACE policy/server configuration file(s)`,
+                confidence: 'medium',
+            });
+        }
+
+        const barFiles = await this.findFiles(folderPath, ['*.bar'], depth);
+        if (barFiles.length > 0) {
+            confidence += 10;
+            indicators.push({
+                platform: 'iib',
+                indicatorType: 'file-extension',
+                match: `${barFiles.length} broker archive (.bar) file(s)`,
+                confidence: 'medium',
+            });
+        }
+
+        // A lone .bar or policy file is not enough evidence of an IIB project.
+        if (flowFiles.length === 0 && descriptors.length === 0 && esqlFiles.length === 0) {
+            return null;
+        }
+
+        return {
+            platform: 'iib',
             version,
             confidence: Math.min(confidence, 100),
             indicators,

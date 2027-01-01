@@ -182,6 +182,7 @@ interface ArtifactConnectionGraph {
  * Platform coverage:
  *   BizTalk  — dll, assembly, schema, map, pipeline, orchestration, binding
  *   MuleSoft — jar, connector, module (DataWeave), api-spec (RAML/OAS), subflow
+ *   IIB/ACE  — subflow, module (ESQL), map (graphical .map), jar (JavaCompute), library
  *   General  — package (Maven/NuGet/npm), resource, configuration, other
  */
 type MissingDependencyType =

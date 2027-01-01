@@ -232,6 +232,8 @@ export class InventoryBuilder {
             '.dwl': 'dataweave',
             '.esql': 'esql',
             '.msgflow': 'flow',
+            '.subflow': 'flow',
+            '.policyxml': 'policy',
             '.process': 'process',
             '.cs': 'custom-code',
             '.vb': 'custom-code',

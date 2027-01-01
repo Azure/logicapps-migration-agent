@@ -1,0 +1,15 @@
+{
+    "origin": "Synthetic fixture authored for this repository. Not derived from vendor or customer samples.",
+    "scenario": "Receive orders from MQ, validate with ESQL, route priority orders through a graphical map to a shipments queue, reject others through a subflow, and dispatch shipments to a carrier over HTTP.",
+    "files": [
+        "OrderPolicies/OrderMQ.policyxml",
+        "OrderPolicies/policy.descriptor",
+        "OrderService/.project",
+        "OrderService/AuditReject.subflow",
+        "OrderService/OrderIntake.msgflow",
+        "OrderService/OrderToShipment.map",
+        "OrderService/ShipmentDispatch.msgflow",
+        "OrderService/application.descriptor",
+        "OrderService/com/contoso/orders/OrderLogic.esql"
+    ]
+}

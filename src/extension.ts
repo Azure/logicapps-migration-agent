@@ -59,6 +59,8 @@ const disposables: vscode.Disposable[] = [];
  * - workspaceContains:**\/mule-*.xml (MuleSoft flows)
  * - workspaceContains:**\/tibco.xml (TIBCO BW projects)
  * - workspaceContains:**\/*.process (TIBCO BW process files)
+ * - workspaceContains:**\/*.msgflow (IBM IIB/ACE message flows)
+ * - workspaceContains:**\/*.subflow (IBM IIB/ACE subflows)
  *
  * @returns Extension API for parser registration by partner extensions
  */

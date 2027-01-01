@@ -1,0 +1,30 @@
+/*
+ * OrderLogic.esql - synthetic fixture for the IIB parser tests.
+ * The words PASSTHRU and WHILE in this comment must not be counted.
+ */
+BROKER SCHEMA com.contoso.orders
+
+DECLARE MAX_ITEMS EXTERNAL INTEGER 50;
+DECLARE orderCache SHARED ROW;
+
+CREATE COMPUTE MODULE ValidateOrder
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		SET OutputRoot = InputRoot;
+		-- PASSTHRU in a line comment is ignored too
+		DECLARE itemCount INTEGER CARDINALITY(InputRoot.JSON.Data.items.Item[]);
+		IF itemCount > MAX_ITEMS THEN
+			THROW USER EXCEPTION MESSAGE 2951 VALUES('Too many items');
+		END IF;
+		SET OutputRoot.JSON.Data.customer = PASSTHRU('SELECT NAME FROM CUSTOMERS WHERE ID = ?', InputRoot.JSON.Data.customerId);
+		SET OutputRoot.JSON.Data.note = 'WHILE inside a string literal is ignored';
+		RETURN TRUE;
+	END;
+END MODULE;
+
+CREATE FILTER MODULE IsPriority
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		RETURN Root.JSON.Data.priority = 'HIGH';
+	END;
+END MODULE;

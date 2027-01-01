@@ -5,6 +5,7 @@
  * - BizTalk Server (fully implemented)
  * - MuleSoft (fully implemented)
  * - TIBCO BusinessWorks (basic implementation)
+ * - IBM Integration Bus / App Connect Enterprise (message flows, ESQL, maps, projects, policies)
  *
  * @module parsers
  */
@@ -54,6 +55,15 @@ export { MuleSoftFlowParser, MuleSoftDataWeaveParser, MuleSoftProjectParser } fr
 // TIBCO Parsers (basic implementation)
 export { TIBCOProjectParser, TIBCOProcessParser } from './tibco';
 
+// IBM IIB / ACE Parsers
+export {
+    IIBProjectParser,
+    IIBMessageFlowParser,
+    IIBEsqlParser,
+    IIBMapParser,
+    IIBPolicyParser,
+} from './iib';
+
 // Stub Parsers (work in progress)
 export { MuleSoftAPISpecParser, GenericXMLParser } from './stubs';
 
@@ -72,6 +82,13 @@ import {
 } from './biztalk';
 import { MuleSoftFlowParser, MuleSoftDataWeaveParser, MuleSoftProjectParser } from './mulesoft';
 import { TIBCOProjectParser, TIBCOProcessParser } from './tibco';
+import {
+    IIBProjectParser,
+    IIBMessageFlowParser,
+    IIBEsqlParser,
+    IIBMapParser,
+    IIBPolicyParser,
+} from './iib';
 import { MuleSoftAPISpecParser, GenericXMLParser } from './stubs';
 
 /**
@@ -98,6 +115,15 @@ export function initializeParsers(): void {
     // TIBCO parsers (basic implementation)
     defaultParserRegistry.register(new TIBCOProjectParser());
     defaultParserRegistry.register(new TIBCOProcessParser());
+
+    // IBM IIB / ACE parsers. Registered after BizTalk/MuleSoft/TIBCO and only
+    // claim IIB-specific extensions (.msgflow, .subflow, .esql, .descriptor,
+    // .policyxml, and .map files whose content is an IBM mappingRoot).
+    defaultParserRegistry.register(new IIBProjectParser());
+    defaultParserRegistry.register(new IIBMessageFlowParser());
+    defaultParserRegistry.register(new IIBEsqlParser());
+    defaultParserRegistry.register(new IIBMapParser());
+    defaultParserRegistry.register(new IIBPolicyParser());
 
     // MuleSoft API spec parser (stub — RAML/OAS parsing planned)
     defaultParserRegistry.register(new MuleSoftAPISpecParser());

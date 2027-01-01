@@ -263,6 +263,8 @@ export class MigrationTreeProvider
             flow: 'Flows',
             dataweave: 'DataWeave',
             process: 'Processes',
+            esql: 'ESQL Modules',
+            policy: 'Policies',
             recipe: 'Recipes',
             config: 'Configuration',
             unknown: 'Other',

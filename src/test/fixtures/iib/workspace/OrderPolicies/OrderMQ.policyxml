@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policies>
+  <policy policyType="MQEndpoint" policyName="OrderMQ" policyTemplate="MQEndpoint">
+    <connection>CLIENT</connection>
+    <destinationQueueManagerName>QM_ORDERS</destinationQueueManagerName>
+    <queueManagerHostname>mq.contoso.example</queueManagerHostname>
+    <listenerPortNumber>1414</listenerPortNumber>
+    <channelName>APP.SVRCONN</channelName>
+    <securityIdentity>orderMqIdentity</securityIdentity>
+    <password>do-not-copy</password>
+  </policy>
+</policies>
